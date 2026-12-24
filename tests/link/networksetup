@@ -1,0 +1,9 @@
+#!/bin/sh
+# Test stand-in for the macOS tool (this container only).
+echo "$(date +%T) $1 $2 $3" >> /tmp/networksetup.log
+case "$1" in
+-listallhardwareports) printf 'Hardware Port: Wi-Fi\nDevice: en0\n';;
+-setairportnetwork) if ip addr show ifb0 | grep -q 192.168.49.1/; then sh /tmp/leave-wifi; sleep 1; ip addr add 192.168.49.17/24 dev ifb0 2>/dev/null; else echo "Could not find network $3."; fi;;
+-setairportpower) [ "$3" = on ] && sh /tmp/join-wifi;;
+esac
+exit 0

@@ -1,0 +1,188 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#1C1C1E" media="(prefers-color-scheme:dark)">
+<title>Hop</title><link rel="icon" href="/icon.png"><link rel="stylesheet" href="/app.css">
+<style>
+main{max-width:560px;margin:0 auto;padding:16px 16px 40px;display:flex;flex-direction:column;gap:14px}
+#status{font-size:15px;padding:4px 4px 0;overflow-wrap:anywhere}
+#send{background:linear-gradient(180deg,#4FB0FF,#0A6CFF);color:#fff;border-radius:30px;padding:20px 16px 16px;transition:background .3s}
+#send.tophone{background:linear-gradient(180deg,#35B7A2,#0B7F6E)}
+#hop{max-width:300px;margin:0 auto 14px}
+#send h1{font-size:32px;line-height:1.06;letter-spacing:-.02em;text-align:center}
+#send.busy h1{font-size:64px;line-height:1;font-variant-numeric:tabular-nums}
+#sub{text-align:center;margin-top:6px;overflow-wrap:anywhere;min-height:1.45em}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:18px}
+.tiles button{background:rgba(255,255,255,.2);color:#fff;border-radius:22px;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.5);min-height:92px;padding:12px 4px;font-weight:600;display:grid;gap:6px;place-items:center;place-content:center}
+.tiles button:active{opacity:.85}
+.tiles svg{width:28px;height:28px}
+.auto{display:flex;justify-content:space-between;align-items:center;gap:14px;min-height:52px;padding:0 4px}
+.auto input{appearance:none;flex:none;width:52px;height:32px;margin:0;border-radius:16px;background:var(--line);position:relative;transition:background .15s}
+.auto input::after{content:"";position:absolute;width:26px;height:26px;border-radius:50%;background:#fff;top:3px;left:3px;transition:transform .15s}
+.auto input:checked{background:#34C759}.auto input:checked::after{transform:translateX(20px)}
+.offer img{float:right;width:84px;height:84px;object-fit:cover;border-radius:14px;margin:0 0 0 12px}
+.offer .solid{clear:both}
+.offer{background:var(--sheet);border-radius:26px;padding:22px 18px 18px;overflow-wrap:anywhere}
+.offer h2{font-size:26px;line-height:1.12;margin-bottom:4px}
+.offer button{width:100%;min-height:58px;font-size:18px}
+.offer .solid{margin-top:18px}
+.offer .no{min-height:46px;font-size:16px;margin-top:4px}
+#hist h2{font-size:17px;padding:8px 4px}
+#lost{background:var(--ink);color:var(--paper);border-radius:14px;padding:14px 16px}
+#app{background:var(--sheet);border-radius:26px;padding:20px 18px 12px}#app h2{font-size:23px;line-height:1.15;margin-bottom:6px}
+#app .solid{display:block;text-align:center;text-decoration:none;padding:16px;margin-top:16px;font-size:17px}
+#app .text{display:block;text-align:center;padding:12px}
+#keep{font-size:14px;padding:0 4px}
+</style></head><body><main>
+<p id="status" class="soft">Connecting to your Mac</p>
+<div id="lost" role="alert" hidden>Your Mac is out of reach. Check that both are on the same Wi-Fi and Hop is open. This page reconnects by itself.</div>
+<div id="offers"></div>
+<section id="app"><h2>Send any file with the app</h2><p>Your phone’s browser may offer only photos. The app shows all your files, adds Hop to the Share menu and keeps going with the screen off. It installs from your Mac, without internet.</p><a class="solid" href="/Hop.apk" id="getapp">Install the Hop app</a><a class="text" id="openapp">Already installed? Open it</a></section><section id="send"><div id="hop"></div><h1 id="big">Send to your Mac</h1><p id="sub"></p><div class="tiles">
+<button id="p1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 16l5-5 5 5 3-3 5 5"/><circle cx="15.5" cy="9" r="1"/></svg>Photos</button><button id="p2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6v18h12V7zM14 3v4h4"/></svg>Files</button><button id="p3"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h9"/></svg>Text</button></div>
+<input type="file" id="f1" accept="image/*,video/*" multiple hidden><!-- Naming a non-media type stops Android from swapping its photo picker in for the file browser. -->
+<input type="file" id="f2" accept="application/octet-stream,application/pdf,*/*" multiple hidden></section>
+<label class="auto"><span>Save files from your Mac without asking</span><input type="checkbox" id="auto" role="switch"></label>
+<p id="keep" class="soft" hidden>Keep this page open and the screen on until sending finishes.</p>
+<section id="hist" hidden><h2>Transfers</h2><ul class="list" id="list"></ul></section>
+</main><dialog id="text" aria-labelledby="th"><form method="dialog"><h2 id="th">Send text or a link</h2><textarea id="words" aria-label="Text to send"></textarea>
+<div class="btns"><button class="text" value="">Cancel</button><button class="solid" value="send">Send text</button></div></form></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="/common.js"></script><script>
+const hop=scene($('#hop'));let S=null,es,waiters=[],mine=new Map(),saving=new Set();
+const live=i=>['offered','moving','paused'].includes(i.state),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const item=id=>S&&S.items.find(i=>i.id===id);
+
+/* ---- sending: 3 pieces in flight, each retried until it lands ---- */
+const queue=[];let workers=0;
+async function sendFiles(list){
+  const files=[...list];if(!files.length)return;
+  let r;
+  const pic=await thumb(files.find(f=>/^(image|video)\//.test(f.type)));
+  try{r=await api('/api/up',{thumb:pic,files:files.map(f=>({name:f.name,size:f.size,mtime:f.lastModified}))})}
+  catch{toast('Your Mac did not answer. Check the Wi-Fi and try again.');return}
+  if(!r.ok){toast(await r.text());return}
+  const j=await r.json(),b={id:j.id,stop:false,left:0};mine.set(j.id,b);
+  j.files.forEach((f,n)=>{if(f.done)return;const have=new Set(f.have);
+    for(let o=0,i=0;o<files[n].size;o+=j.chunk,i++)if(!have.has(i)){b.left++;queue.push({b,url:`/api/up/${j.id}/${f.id}/${i}`,blob:files[n].slice(o,o+j.chunk),name:files[n].name})}});
+  while(workers<3){workers++;work().finally(()=>workers--)}
+}
+async function work(){
+  for(let t;t=queue.shift();){
+    let wait=400;
+    while(!t.b.stop){
+      const s=await put(t);
+      if(s===204)break;
+      if(s===410||s===403){t.b.stop=true;break}
+      if(s===-2){t.b.stop=true;toast(`${t.name} could not be read. Pick it again.`);api('/api/cancel/'+t.b.id).catch(()=>{});break}
+      await sleep(wait);wait=Math.min(wait*2,4000);
+    }
+    t.blob=null;
+    if(!--t.b.left)mine.delete(t.b.id);
+  }
+}
+function put(t){return new Promise(res=>{
+  const x=new XMLHttpRequest();let last=Date.now();
+  const w=setInterval(()=>{if(Date.now()-last>8000||t.b.stop)x.abort()},1000);
+  const end=v=>{clearInterval(w);res(v)};
+  x.upload.onprogress=()=>last=Date.now();
+  x.onload=()=>end(x.status);x.onabort=()=>end(-1);
+  x.onerror=async()=>{try{await t.blob.slice(0,1).arrayBuffer();end(-1)}catch{end(-2)}};
+  x.open('PUT',t.url);x.setRequestHeader('X-Hop','1');x.send(t.blob);
+})}
+document.querySelector('#openapp').href='intent://mac?a='+encodeURIComponent(location.host)+'#Intent;scheme=hop;package=app.hop;end';
+$('#p3').onclick=askText;
+$('#text').onclose=e=>{if(e.target.returnValue==='send')sendWords($('#words').value);e.target.returnValue=''};
+const pref={get(){try{return localStorage.auto==='1'}catch{return false}},set(v){try{localStorage.auto=v?'1':'0'}catch{}}},asked=new Set();
+$('#auto').checked=pref.get();$('#auto').onchange=e=>{pref.set(e.target.checked);draw()};
+$('#p1').onclick=()=>$('#f1').click();$('#p2').onclick=()=>$('#f2').click();
+for(const s of ['#f1','#f2'])$(s).onchange=e=>{sendFiles(e.target.files);e.target.value=''};
+
+/* ---- saving: hand each file to the browser's own downloader, one after the other ---- */
+function changed(){return new Promise(r=>{waiters.push(r);setTimeout(r,2000)})}
+async function save(i){
+  if(saving.has(i.id))return;saving.add(i.id);draw();
+  try{
+    const r=await fetch('/api/batch/'+i.id);if(!r.ok){toast('Those files are no longer offered. Send them again from the Mac.');return}
+    const j=await r.json();
+    if(j.zip){down(`/get/${i.id}/all`);await untilMoves(i.id,0);return}
+    let n=j.files.filter(f=>f.done).length;
+    for(const f of j.files){
+      if(f.done)continue;
+      const before=item(i.id)?.moved||0;
+      down(`/get/${i.id}/${f.id}`);n++;
+      if(f===j.files.at(-1)){await untilMoves(i.id,before);break}
+      while(item(i.id)&&live(item(i.id))&&item(i.id).done<n&&item(i.id).state!=='paused')await changed();
+      const now=item(i.id);if(!now||!live(now)||now.state==='paused')return;
+    }
+  }catch{toast('Your Mac did not answer. Try again.')}
+  finally{saving.delete(i.id);draw()}
+}
+async function untilMoves(id,before){for(let k=0;k<15;k++){const i=item(id);if(!i||i.moved>before||i.state==='done')return;await changed()}}
+function down(u){const a=document.createElement('a');a.href=u;a.download='';document.body.append(a);a.click();a.remove()}
+
+function info(i){
+  const to=i.dir==='mac';
+  if(i.text)return to?'Text sent to your Mac':'Text from your Mac';
+  switch(i.state){
+    case 'offered':return size(i.size);
+    case 'moving':return moving(i);
+    case 'paused':return to?(mine.has(i.id)?'Reconnecting':'Interrupted. Pick the same files again to continue.'):`Stopped at ${size(i.moved)} of ${size(i.size)}. Resume it in your downloads, or save again.`;
+    case 'done':return `${size(i.size)} ${to?'sent':'saved'} in ${took(i.took||0)}`;
+    case 'cancelled':return i.err||'Cancelled';
+    default:return i.err||'Failed';
+  }
+}
+function cancel(i){const b=mine.get(i.id);if(b)b.stop=true;api('/api/cancel/'+i.id).catch(()=>toast('Your Mac did not answer.'))}
+function acts(i){
+  if(i.text)return textActs(i);
+  if(!live(i))return [];
+  const a=[['Cancel',cancel]];
+  if(i.dir==='phone'&&i.state==='paused'&&!saving.has(i.id))a.unshift(['Save again',save]);
+  return a;
+}
+const cards=new Map(),autod=new Set();let drawn=false,chain=Promise.resolve();
+function draw(){
+  if(!S)return;
+  $('#status').textContent=`Connected to ${S.mac}`;
+  const h=headline(S.items),c0=$('#send').classList;
+  c0.toggle('busy',!!h&&h.f<1);c0.toggle('tophone',!!h&&h.dir==='phone');hop(h?h.dir:'',h?h.f:0);
+  $('#big').textContent=h?h.big:'Send to your Mac';
+  $('#sub').textContent=h?h.what+(h.how?', '+h.how:''):'Any size, no internet needed';
+  for(const i of S.items){
+    if(asked.has(i.id))continue;asked.add(i.id);
+    if(i.text&&i.dir==='phone'&&drawn)toast('Text arrived from your Mac');
+  }
+  drawn=true;
+  if($('#auto').checked)for(const i of S.items)if(i.state==='offered'&&!autod.has(i.id)){autod.add(i.id);chain=chain.then(()=>save(i))}
+  const off=S.items.filter(i=>i.state==='offered').reverse(),ids=new Set(off.map(i=>i.id));
+  for(const i of off){
+    let c=cards.get(i.id);
+    if(!c){
+      c=document.createElement('section');c.className='offer';c.innerHTML='<h2></h2><p></p><button class="solid"></button><button class="no">Decline</button>';
+      c.children[0].textContent=title(i);c.children[1].textContent=`${size(i.size)} from your Mac${i.zip?', as a zip file':''}`;
+      const [,,sv]=c.children;sv.onclick=()=>save(i);c.children[3].onclick=()=>cancel(i);
+      if(i.pic){const m=new Image();m.alt='';m.src=i.pic;c.prepend(m)}
+      cards.set(i.id,c);$('#offers').append(c);
+      if(navigator.vibrate)try{navigator.vibrate(60)}catch{}
+    }
+    const b=c.querySelector('.solid'),t=saving.has(i.id)?'Starting download':'Save to phone';if(b.textContent!==t)b.textContent=t;b.disabled=saving.has(i.id);
+  }
+  for(const [id,c] of cards)if(!ids.has(id)){c.remove();cards.delete(id)}
+  $('#offers').style.cssText=off.length?'display:grid;gap:14px':'display:none';
+  const rest=S.items.filter(i=>i.state!=='offered');
+  $('#hist').hidden=!rest.length;$('#keep').hidden=!mine.size;
+  drawList($('#list'),rest,info,acts);
+}
+let fails=0,ver='';
+function connect(){
+  if(es)es.close();
+  es=new EventSource('/api/events');
+  es.addEventListener('state',e=>{fails=0;$('#lost').hidden=true;S=JSON.parse(e.data);if(ver&&S.v!==ver&&!mine.size){location.reload();return}ver=S.v;draw();const w=waiters;waiters=[];w.forEach(f=>f())});
+  es.onerror=async()=>{
+    if(++fails>1)$('#lost').hidden=false;
+    if(es.readyState===2){try{const r=await api('/api/beat');if(r.status===403){location.reload();return}}catch{}setTimeout(connect,2000)}
+  };
+}
+connect();
+setInterval(()=>{if(!document.hidden)api('/api/beat').catch(()=>{})},5000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){api('/api/beat').catch(()=>{});if(es.readyState!==1)connect()}});
+addEventListener('beforeunload',e=>{if(mine.size)e.preventDefault()});
+</script></body></html>

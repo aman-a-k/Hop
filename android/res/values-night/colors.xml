@@ -1,0 +1,6 @@
+<resources>
+  <color name="paper">#000000</color><color name="sheet">#1C1C1E</color><color name="ink">#F5F5F7</color>
+  <color name="soft">#A1A1A8</color><color name="line">#38383A</color><color name="bad">#FF6961</color>
+  <color name="accent">#0A84FF</color><color name="link">#5AB1FF</color><color name="lift">#2C2C2E</color>
+  <bool name="light">false</bool>
+</resources>

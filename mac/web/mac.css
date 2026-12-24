@@ -1,0 +1,164 @@
+/* Hop's Mac window. The window itself is real macOS glass, so in it the page's background stays clear. */
+:root{
+  --text:rgba(0,0,0,.85);--dim:rgba(0,0,0,.56);--hair:rgba(0,0,0,.10);--fill:rgba(0,0,0,.055);--fill2:rgba(0,0,0,.10);
+  --blue:#0A7AFF;--blue2:#0062D6;--link:#0060D0;--red:#D70015;
+  --pane:rgba(255,255,255,.52);--edge:rgba(255,255,255,.75);--rim:rgba(0,0,0,.09);--sheetbg:rgba(248,248,250,.86);--group:rgba(0,0,0,.035);
+  --to1:#0A7AFF;--to2:#5AC8FA;--shade:0 1px 2px rgba(0,0,0,.05),0 10px 34px rgba(0,30,80,.10);
+  --spring:linear(0,.009,.035 2.1%,.141,.281 6.7%,.723 12.9%,.938 16.7%,1.017,1.077,1.121,1.149 24.3%,1.159,1.163,1.161,1.154 29.9%,1.129 32.8%,1.051 39.6%,1.017 43.1%,.991,.977 51%,.974 53.8%,.975 57.1%,.997 69.8%,1.003 76.9%,1.004 83.8%,1);
+  font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;color:var(--text);
+  background:linear-gradient(160deg,#EAF1FA,#F4F4F8 45%,#E9EDF8);
+}
+@media (prefers-color-scheme:dark){:root{
+  --text:rgba(255,255,255,.88);--dim:rgba(255,255,255,.60);--hair:rgba(255,255,255,.11);--fill:rgba(255,255,255,.08);--fill2:rgba(255,255,255,.15);
+  --blue:#0A84FF;--blue2:#3D9DFF;--link:#5AB1FF;--red:#FF6961;
+  --pane:rgba(255,255,255,.065);--edge:rgba(255,255,255,.16);--rim:rgba(0,0,0,.45);--sheetbg:rgba(44,44,48,.84);--group:rgba(255,255,255,.055);
+  --shade:0 1px 2px rgba(0,0,0,.25),0 14px 40px rgba(0,0,0,.35);
+  background:linear-gradient(160deg,#16202E,#1B1B1F 45%,#1A1C2A);
+}}
+:root.own{background:transparent}
+@media (prefers-color-scheme:dark){:root.own{background:rgba(8,10,18,.36)}}
+body{height:100vh;overflow:hidden;display:grid;grid-template-columns:276px 1fr;user-select:none;-webkit-user-select:none;cursor:default}
+body.plain{display:grid;grid-template-columns:1fr;place-content:center;text-align:center}
+button{cursor:default}
+:focus-visible{outline:3.5px solid color-mix(in srgb,var(--blue) 50%,transparent);outline-offset:1px}
+#light{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+.soft{color:var(--dim)}
+.link{color:var(--link);padding:0;border-radius:4px}.link:hover{text-decoration:underline;text-underline-offset:2px}
+
+/* ---- the sidebar: a sheet of glass that floats inside the window ---- */
+#side{position:relative;z-index:1;margin:8px 0 8px 8px;border-radius:18px;padding:46px 8px 8px;display:flex;flex-direction:column;min-height:0;background:var(--pane);
+  -webkit-backdrop-filter:blur(34px) saturate(1.6);backdrop-filter:blur(34px) saturate(1.6);box-shadow:inset 0 0 0 .5px var(--edge),inset 0 1px 0 var(--edge),0 0 0 .5px var(--rim),var(--shade)}
+#side .head{display:flex;justify-content:space-between;align-items:baseline;padding:0 10px 6px}
+#side h2{font-size:11px;font-weight:600;color:var(--dim)}
+#side .link{font-size:11px}
+#none{color:var(--dim);font-size:12px;padding:4px 10px;flex:1}
+.list{overflow-y:auto;flex:1;min-height:0;scrollbar-width:thin}#list:empty{display:none}
+.row{min-height:52px;padding:8px 10px;gap:0 10px;border-radius:10px;grid-template-columns:auto 1fr}
+.row+.row{margin-top:1px}.row:hover,.row:focus-within{background:var(--fill)}
+.row.live{background:var(--fill)}
+.mark{width:34px;height:34px;border-radius:8px;color:#fff!important;background:linear-gradient(180deg,#5CB4FF,#0A6CFF)!important;box-shadow:inset 0 .5px 0 rgba(255,255,255,.45),0 .5px 1.5px rgba(0,0,0,.22)}
+.row[data-dir=mac] .mark{background:linear-gradient(180deg,#5FD9C2,#12A08C)!important}
+.mark svg{width:18px;height:18px}
+.name{font-size:13px;font-weight:500}
+.info{font-size:11px;line-height:1.35;color:var(--dim)!important;text-shadow:none!important;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.row .name{color:var(--text)!important;text-shadow:none!important}
+/* Progress is a thin bar under the name, as in the Finder. */
+.flood{inset:auto 10px 5px 54px;height:3px;border-radius:2px;background:linear-gradient(90deg,#0A6CFF,#5AC8FA)!important;z-index:0}
+.row[data-dir=mac] .flood{background:linear-gradient(90deg,#12A08C,#7CE8C6)!important}
+.row.live::after{content:"";position:absolute;inset:auto 10px 5px 54px;height:3px;border-radius:2px;background:var(--fill2);z-index:-1}
+.row.live{padding-bottom:14px}
+.row .act{position:absolute;right:8px;top:0;bottom:0;align-items:center;opacity:0;padding-left:34px;border-radius:0 10px 10px 0;transition:opacity .12s;
+  background:linear-gradient(90deg,transparent,var(--solid) 34px)}
+:root{--solid:#EDF1F7;--pill:rgba(255,255,255,.92)}@media (prefers-color-scheme:dark){:root{--solid:#30353D;--pill:rgba(255,255,255,.18)}}
+.row:hover .act,.row:focus-within .act{opacity:1}
+.act button{min-height:22px;padding:2px 10px;border-radius:11px;font-size:11px;font-weight:500;border:0;background:var(--fill2);color:var(--text)}
+.act button:hover{background:var(--blue);color:#fff}
+#folder{display:flex;align-items:center;gap:8px;margin-top:6px;padding:8px 10px;border-radius:10px;color:var(--dim);font-size:12px;text-align:left}
+#folder:hover{background:var(--fill);color:var(--text)}#folder span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#folder svg{width:16px;height:16px;flex:none}
+
+/* ---- the stage ---- */
+#stage{position:relative;display:grid;grid-template-rows:1fr auto;justify-items:center;min-width:0;padding:52px 20px 20px}
+#bar{position:absolute;top:10px;right:12px;display:flex;gap:8px;z-index:2}
+.own #bar{display:none}
+.caps,.glass{background:var(--pane);-webkit-backdrop-filter:blur(24px) saturate(1.7);backdrop-filter:blur(24px) saturate(1.7);border-radius:18px;box-shadow:inset 0 0 0 .5px var(--edge),inset 0 1px 0 var(--edge),0 0 0 .5px var(--rim),0 2px 10px rgba(0,20,60,.10)}
+.caps{display:flex;padding:3px}
+.caps button{height:30px;min-width:34px;padding:0 9px;border-radius:15px;display:flex;align-items:center;gap:6px;font-weight:500}
+.caps button:hover{background:var(--fill2)}.caps svg{width:18px;height:18px}
+#you{align-self:center;display:flex;flex-direction:column;align-items:center;text-align:center;z-index:1;max-width:100%;padding:8px 0 24px}
+#orb,.ball{border-radius:50%}
+#orb{position:relative;width:148px;height:148px;transition:scale .55s var(--spring),translate .18s ease-out,opacity .4s}
+#orb[hidden]{display:none}
+.ball{position:absolute;inset:14px;display:grid;place-items:center;color:#fff;
+  background:radial-gradient(120% 90% at 50% -10%,rgba(255,255,255,.85),rgba(255,255,255,0) 46%),radial-gradient(90% 60% at 50% 108%,rgba(150,235,255,.95),rgba(150,235,255,0) 70%),linear-gradient(180deg,#58B7FF,#0A6CFF 72%,#0A58E0);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.34),inset 0 -8px 18px rgba(255,255,255,.22),0 10px 26px rgba(0,80,220,.32),0 2px 5px rgba(0,40,120,.22);transition:background .4s,box-shadow .4s,opacity .4s}
+.ball svg{width:58%;height:58%;grid-area:1/1;transition:opacity .25s,scale .5s var(--spring)}
+.case{fill:rgba(255,255,255,.98);stroke:none}.eye{fill:rgba(255,255,255,.95);stroke:none}
+.glass{color:var(--text)}
+.ball rect.glass{fill:#1277F2;box-shadow:none;stroke:none}
+.tick{opacity:0;scale:.3;stroke-width:5.5;color:#fff}
+.done .ball .tick{opacity:1;scale:1}.done .ball svg:not(.tick){opacity:0;scale:.6}
+/* While the phone is away it is only an outline of itself. */
+body:not(.here):not(.busy):not(.done) #orb .ball{background:var(--pane);color:var(--dim);box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 var(--edge),0 0 0 .5px var(--rim),var(--shade)}
+body:not(.here):not(.busy):not(.done) #orb .case{fill:none;stroke:currentColor;stroke-width:2.200}
+body:not(.here):not(.busy):not(.done) #orb .ball rect.glass{fill:none}
+body:not(.here):not(.busy):not(.done) #orb .eye{fill:currentColor}
+.here #orb .ball{animation:bob 7s ease-in-out infinite}
+.over #orb .ball,.busy #orb .ball{animation:none}
+@keyframes bob{50%{translate:0 -4px}}
+.here #orb{animation:come .8s var(--spring)}@keyframes come{from{scale:.72}}
+.over #orb{scale:1.200}.over #orb .ball{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.7),inset 0 -8px 18px rgba(255,255,255,.3),0 0 0 8px color-mix(in srgb,var(--blue) 24%,transparent),0 18px 44px rgba(0,80,220,.45)}
+#ring{position:absolute;inset:0;width:100%;height:100%;rotate:-90deg;opacity:0;scale:.9;transition:opacity .3s,scale .5s var(--spring);overflow:visible}
+.busy #ring,.done #ring{opacity:1;scale:1}
+#ring circle{stroke-width:7}#ring .track{stroke:var(--fill2)}
+#ring .part{stroke:url(#rg);stroke-dasharray:100;stroke-dashoffset:calc(100 - 100*var(--part,0));transition:stroke-dashoffset .35s linear}
+.r1{stop-color:var(--to1)}.r2{stop-color:var(--to2)}
+.tophone{--to1:#0A7AFF;--to2:#5AC8FA}body:not(.tophone){--to1:#0AA38C;--to2:#7CE8C6}
+#dtitle{font-size:22px;line-height:1.2;font-weight:600;letter-spacing:-.01em;margin-top:14px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#dtitle:empty,#dsub:empty{display:none}
+.busy #dtitle{font:600 46px/1.05 ui-rounded,"SF Pro Rounded",-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+#dsub{color:var(--dim);max-width:44ch;margin-top:5px;overflow-wrap:anywhere;text-wrap:balance;font-variant-numeric:tabular-nums;min-height:1.4em}
+#fix{margin-top:8px;font-weight:500}
+/* The three ways to the phone. The pill slides to the chosen one and turns blue once the phone is there. */
+#ways{position:relative;display:grid;grid-template-columns:repeat(3,132px);padding:4px;border-radius:22px;margin-top:20px;--at:0}
+#ways i{position:absolute;left:4px;top:4px;bottom:4px;width:132px;border-radius:18px;translate:calc(var(--at)*100%) 0;transition:translate .5s var(--spring),background .3s;
+  background:var(--pill);box-shadow:inset 0 .5px 0 var(--edge),0 0 0 .5px var(--rim),0 2px 8px rgba(0,20,60,.14)}
+#ways.live i{background:linear-gradient(180deg,#3D9DFF,#0A6CFF);box-shadow:inset 0 .5px 0 rgba(255,255,255,.5),0 3px 12px rgba(0,90,230,.36)}
+#ways.wait i{animation:wait 1.4s ease-in-out infinite}@keyframes wait{50%{opacity:.45}}
+#ways button{position:relative;display:grid;grid-template-columns:1fr auto auto 1fr;align-items:center;align-content:center;gap:1px 6px;height:50px;border-radius:18px;padding:0 4px;transition:color .25s}
+#ways button:not([aria-pressed=true]):hover{background:var(--fill)}
+#ways svg{grid-column:2;width:16px;height:16px;color:var(--dim);transition:color .25s}
+#ways b{font-weight:600}#ways small{grid-column:1/-1;font-size:11px;color:var(--dim);text-align:center;white-space:nowrap;transition:color .25s}
+#ways [aria-pressed=true] svg{color:var(--blue)}@media (prefers-color-scheme:dark){#ways [aria-pressed=true] svg{color:#8CC6FF}}
+#ways.live [aria-pressed=true],#ways.live [aria-pressed=true] svg{color:#fff}#ways.live [aria-pressed=true] small{color:rgba(255,255,255,.92)}
+#me{z-index:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 14px;border-radius:14px;text-align:center}
+#me:hover{background:var(--fill)}
+#me svg{width:38px;height:38px;stroke-width:1.3;color:var(--text)}
+#me b{display:block;font-weight:600;font-size:12px}#me small{font-size:11px;color:var(--dim)}
+#near{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:22px}
+#near[hidden]{display:none}
+#near li{animation:come .8s var(--spring)}
+#near button{display:flex;flex-direction:column;align-items:center;gap:2px;width:148px;padding:6px;border-radius:18px;transition:scale .4s var(--spring)}
+#near button:hover{scale:1.06}#near .ball{position:relative;inset:auto;width:112px;height:112px;margin-bottom:10px}
+#near b{font-size:15px;font-weight:600}#near small{font-size:12px;color:var(--dim)}
+.card{position:fixed;left:0;top:0;z-index:20;width:58px;height:70px;border-radius:9px;background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.12),0 10px 26px rgba(0,30,90,.30);overflow:hidden;pointer-events:none;
+  background-image:linear-gradient(#0A7AFF,#0A7AFF),linear-gradient(#C9D3E0,#C9D3E0),linear-gradient(#C9D3E0,#C9D3E0),linear-gradient(#C9D3E0,#C9D3E0);background-repeat:no-repeat;background-size:22px 4px,38px 3px,38px 3px,26px 3px;background-position:10px 14px,10px 28px,10px 37px,10px 46px}
+.card img{width:100%;height:100%;object-fit:cover;display:block;border:3px solid #fff;border-radius:9px}
+
+/* ---- sheets ---- */
+dialog{border-radius:26px;padding:22px;width:min(460px,calc(100vw - 40px));background:var(--sheetbg);color:var(--text);
+  -webkit-backdrop-filter:blur(50px) saturate(1.8);backdrop-filter:blur(50px) saturate(1.8);box-shadow:inset 0 0 0 .5px var(--edge),0 0 0 .5px var(--rim),0 30px 90px rgba(0,0,0,.34)}
+dialog[open]{animation:sheet .42s var(--spring)}@keyframes sheet{from{opacity:0;scale:.92}}
+dialog::backdrop{background:rgba(0,0,0,.16)}
+dialog.small{width:300px;text-align:center}
+dialog h2{font-size:15px;font-weight:600;margin-bottom:8px}dialog h2:focus-visible{outline:0}
+dialog ol{margin:12px 0;padding-left:20px}dialog li{margin:7px 0}
+dialog b{font-weight:600}
+dialog textarea{font-size:13px;min-height:130px;border-radius:12px;border:0;background:var(--group);box-shadow:inset 0 0 0 .5px var(--hair);padding:10px 12px;user-select:text;-webkit-user-select:text;resize:none}
+.btns{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:18px}
+.btns .link:first-child{margin-right:auto}
+.push,.grey{min-height:28px;padding:4px 16px;border-radius:14px;font-weight:500;font-size:13px}
+.push{background:var(--blue);color:#fff;box-shadow:inset 0 .5px 0 rgba(255,255,255,.4)}.push:hover{background:var(--blue2)}
+.grey{background:var(--fill2)}.grey:hover{background:color-mix(in srgb,var(--text) 18%,transparent)}.grey.bad{color:var(--red)}
+.even button{flex:1;min-height:34px;border-radius:17px}
+.push:active,.grey:active,.glass:active,.caps button:active{filter:brightness(.88)}
+.num{font:600 56px/1.15 ui-rounded,"SF Pro Rounded",-apple-system,system-ui;letter-spacing:.08em;font-variant-numeric:tabular-nums;margin:6px 0 10px .08em}
+.group{background:var(--group);border-radius:14px;box-shadow:inset 0 0 0 .5px var(--hair);margin-top:12px;padding:0 14px}
+.opt{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:11px 0}
+.opt+.opt{border-top:.5px solid var(--hair)}
+.opt b,.opt .soft{display:block}.opt b{font-weight:500}.opt .soft{font-size:11px;overflow-wrap:anywhere}.opt>button{flex:none}
+#health{white-space:pre-line;user-select:text;-webkit-user-select:text}
+.opt input{appearance:none;flex:none;width:44px;height:24px;margin:0;border-radius:12px;background:var(--fill2);position:relative;transition:background .2s}
+.opt input::after{content:"";position:absolute;width:26px;height:20px;border-radius:10px;background:#fff;top:2px;left:2px;transition:transform .35s var(--spring);box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.opt input:checked{background:var(--blue)}.opt input:checked::after{transform:translateX(14px)}
+.two{display:grid;grid-template-columns:1fr 168px;gap:22px}.two p+p{margin-top:10px}
+#pair{width:min(540px,calc(100vw - 40px))}#pair b{color:var(--text);user-select:all;-webkit-user-select:all}
+#qr{background:#fff;border-radius:14px;padding:12px;aspect-ratio:1;align-self:start}#qr svg{width:100%;height:100%;display:block;stroke:none}
+#qr[hidden]{display:none}
+.toast{bottom:auto;top:62px;left:calc(50% + 142px);border-radius:20px;padding:10px 18px;background:var(--sheetbg);color:var(--text);-webkit-backdrop-filter:blur(40px) saturate(1.8);backdrop-filter:blur(40px) saturate(1.8);box-shadow:inset 0 0 0 .5px var(--edge),0 0 0 .5px var(--rim),0 10px 34px rgba(0,0,0,.22);animation:drop .5s var(--spring)}
+@keyframes drop{from{opacity:0;translate:0 -24px}}
+#lost{position:fixed;z-index:9;top:60px;left:50%;transform:translateX(-50%);background:var(--sheetbg);border-radius:18px;padding:10px 18px;box-shadow:0 0 0 .5px var(--rim),0 10px 34px rgba(0,0,0,.22)}
+@media (max-width:680px){body{grid-template-columns:1fr;grid-template-rows:minmax(420px,1fr) minmax(150px,34vh)}#side{order:2;margin:0 8px 8px;padding-top:12px}.toast{left:50%}.two{grid-template-columns:1fr}#qr{max-width:168px}}
+@media (prefers-reduced-transparency:reduce){:root,:root.own{background:Canvas}#side,.caps,.glass,dialog,.toast{background:Canvas;-webkit-backdrop-filter:none;backdrop-filter:none}}
+@media (prefers-contrast:more){:root{--dim:var(--text);--hair:currentColor;--rim:currentColor}}

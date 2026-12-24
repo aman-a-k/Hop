@@ -1,0 +1,3 @@
+while iptables -D INPUT -d 192.0.2.0/24 -p tcp --dport 4747 -j DROP 2>/dev/null; do :; done
+while iptables -D INPUT -p udp --dport 4747 -d 192.0.2.0/24 -j DROP 2>/dev/null; do :; done
+while iptables -D INPUT -s 127.0.0.1 -p udp --sport 4747 -j DROP 2>/dev/null; do :; done

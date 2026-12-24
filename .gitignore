@@ -1,0 +1,20 @@
+# Signing keys and passwords never go in this repository.
+signing/
+*.keystore
+*.jks
+*.pem
+*.p12
+*.key
+pass.txt
+.env*
+
+# Build and test output
+mac/dist/
+android/out/
+tests/cls/
+tests/w/
+tests/lib/
+tests/deps/
+tests/shots/
+tests/s/
+.DS_Store

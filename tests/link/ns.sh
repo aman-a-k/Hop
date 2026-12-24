@@ -1,0 +1,2 @@
+# ns.sh <dir> <method>: runs one test in a network of its own, so that several can run at the same time
+D=$1; M=$2; N=t$$; ip netns add $N; ip netns exec $N bash -c "ip link set lo up; ip link add eth0 type veth peer name eth1; ip link set eth1 up; ip link set eth0 multicast on up; ip addr add 192.0.2.2/24 brd + dev eth0; ip route add default dev eth0; cd ~/work/$D; ip link add ifb0 type ifb; ip link set ifb0 up; timeout ${3:-500} ./one.sh $M" > /tmp/$M.txt 2>&1; echo "finished $M" >> /tmp/$M.txt; ip netns del $N

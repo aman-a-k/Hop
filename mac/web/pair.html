@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hop</title><link rel="icon" href="/icon.png"><link rel="stylesheet" href="/app.css">
+<style>main{max-width:420px;margin:0 auto;padding:48px 24px}h1{font-size:30px;line-height:1.15;margin-bottom:10px}
+form input{font:600 34px/1 ui-rounded,Roboto,system-ui;letter-spacing:.22em;width:100%;padding:16px;border-radius:20px;border:1px solid var(--line);background:var(--sheet);color:inherit;margin:26px 0 12px}
+form button{width:100%;min-height:52px}#msg{color:var(--bad);min-height:1.5em;margin-top:12px}#app{background:var(--sheet);border-radius:26px;padding:20px 18px 12px}#app h2{font-size:23px;line-height:1.15;margin-bottom:6px}
+#app .solid{display:block;text-align:center;text-decoration:none;padding:16px;margin-top:16px;font-size:17px}
+#app .text{display:block;text-align:center;padding:12px}</style></head><body><main>
+<h1>Connect this phone to your Mac</h1><p class="soft">Open Hop on your Mac, then type the six digits it shows. </p>
+<form><input id="code" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" aria-label="Six-digit code" required><button class="solid">Connect</button></form><p id="msg" role="alert"></p><section id="app"><h2>Or use the app</h2><p>It finds your Mac by itself, sends any kind of file and adds Hop to the Share menu.</p><a class="solid" href="/Hop.apk" id="getapp">Install the Hop app</a><a class="text" id="openapp">Already installed? Open it</a></section></main>
+<script>document.querySelector('#openapp').href='intent://mac?a='+encodeURIComponent(location.host)+'#Intent;scheme=hop;package=app.hop;end';document.querySelector('form').onsubmit=async e=>{e.preventDefault();const m=document.querySelector('#msg');m.textContent='';
+try{const r=await fetch('/api/pair',{method:'POST',headers:{'X-Hop':'1'},body:JSON.stringify({code:document.querySelector('#code').value})});if(r.ok)location.reload();else m.textContent=await r.text()}
+catch{m.textContent='Your Mac did not answer. Check that both devices are on the same Wi-Fi.'}}</script></body></html>

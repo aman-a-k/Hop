@@ -1,0 +1,18 @@
+<resources>
+  <color name="paper">#F2F2F7</color><color name="sheet">#FFFFFF</color><color name="ink">#1C1C1E</color>
+  <color name="soft">#66666D</color><color name="line">#D1D1D6</color><color name="bad">#D70015</color>
+  <color name="accent">#0A7AFF</color><color name="link">#0064D6</color><color name="lift">#FFFFFF</color>
+  <bool name="light">true</bool>
+  <style name="Hop" parent="@android:style/Theme.DeviceDefault.DayNight">
+    <item name="android:windowNoTitle">true</item><item name="android:windowActionBar">false</item>
+    <item name="android:windowBackground">@color/paper</item>
+    <item name="android:statusBarColor">@android:color/transparent</item><item name="android:navigationBarColor">@color/paper</item>
+    <item name="android:windowLightStatusBar">@bool/light</item><item name="android:windowLightNavigationBar">@bool/light</item>
+    <item name="android:colorAccent">@color/accent</item>
+  </style>
+  <style name="Sheet" parent="@android:style/Theme.DeviceDefault.DayNight">
+    <item name="android:windowNoTitle">true</item><item name="android:windowIsFloating">true</item>
+    <item name="android:windowBackground">@android:color/transparent</item><item name="android:backgroundDimEnabled">true</item>
+    <item name="android:colorAccent">@color/accent</item>
+  </style>
+</resources>

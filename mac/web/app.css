@@ -1,0 +1,60 @@
+/* The colours of macOS. Blue is what this device sends, mint is what it gets. */
+:root{
+  --paper:#F2F2F7; --sheet:#FFFFFF; --ink:#1C1C1E; --soft:#63636A; --line:#D1D1D6;
+  --phone:#7FE3CD; --mac:#7CC8FF; --on:#06283D; --bad:#D70015; --focus:#0A6CFF;
+  font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,system-ui,sans-serif; color:var(--ink); background:var(--paper);
+  color-scheme:light dark; -webkit-text-size-adjust:100%;
+}
+@media (prefers-color-scheme:dark){:root{
+  --paper:#1C1C1E; --sheet:#2C2C2E; --ink:#F5F5F7; --soft:#A1A1A8; --line:#48484A; --bad:#FF6961; --focus:#5AB1FF;
+}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;min-height:100dvh}
+h1,h2,p{margin:0}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.soft{color:var(--soft)}
+.solid{background:#0A7AFF;color:#fff;border-radius:26px;padding:11px 18px;font-weight:600}
+.quiet{border:1.5px solid currentColor;border-radius:26px;padding:9.5px 18px;font-weight:600}
+.text{padding:8px 4px;color:var(--focus);text-decoration:none}
+.text:hover{text-decoration:underline}
+
+.list{list-style:none;margin:0;padding:0}
+.row{position:relative;display:grid;grid-template-columns:auto 1fr auto;gap:0 14px;align-items:center;min-height:68px;padding:10px 14px;border-radius:14px;overflow:hidden;isolation:isolate}
+.row+.row{margin-top:6px}
+.row.live{background:var(--sheet)}
+.flood{position:absolute;inset:0;z-index:-1;transform-origin:left;transform:scaleX(0);transition:transform .3s linear;background:var(--phone)}
+.row[data-dir=mac] .flood{background:var(--mac)}
+.row:not(.live) .flood{display:none}
+.mark{width:44px;height:44px;border-radius:10px;background:var(--phone);color:var(--on);display:grid;place-items:center;overflow:hidden}
+.row[data-dir=mac] .mark{background:var(--mac)}
+.row.live .mark{background:var(--ink);color:var(--paper)}
+.mark svg{width:22px;height:22px}
+.mark img{width:100%;height:100%;object-fit:cover}
+.name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.info{font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums}
+.who{min-width:0}
+.row .act{display:flex;gap:6px}
+.act button{min-height:40px;padding:6px 12px;border-radius:10px;font-weight:600;font-size:14px;background:var(--sheet);border:1px solid var(--line);color:var(--ink)}
+/* Text that sits on the colour itself: keep it legible while the flood passes under it. */
+@media (prefers-color-scheme:dark){
+  .row.live .name,.row.live .info{color:#fff;text-shadow:0 0 3px #1C1C1E,0 0 3px #1C1C1E,0 1px 5px #1C1C1E}
+}
+@media (prefers-color-scheme:light){.row.live .info{color:#2E404D}}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);max-width:min(92vw,560px);background:var(--ink);color:var(--paper);border-radius:12px;padding:12px 18px;z-index:9}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* The hop: one arc between two devices, and a ball whose place on it is the real progress. */
+.scene{display:block;width:100%;overflow:visible;color:#fff}
+.scene .dev{fill:none;stroke:currentColor;stroke-width:7;stroke-linejoin:round;stroke-linecap:round}
+.scene .way{fill:none;stroke:currentColor;stroke-width:5;stroke-linecap:round;stroke-dasharray:.1 13;opacity:.45}
+.scene .gone{fill:none;stroke:currentColor;stroke-width:7;stroke-linecap:round}
+.scene .ball{fill:#0A6CFF;stroke:currentColor;stroke-width:7}
+.scene.none .ball,.scene.none .gone{display:none}
+dialog{border:0;border-radius:22px;padding:22px;width:min(520px,calc(100vw - 32px));background:var(--sheet);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog h2{font-size:22px;margin-bottom:12px}
+dialog textarea{font:inherit;display:block;width:100%;min-height:150px;padding:12px;border-radius:12px;border:2px solid var(--line);background:var(--paper);color:inherit;resize:vertical}
+dialog .btns{display:flex;gap:10px;justify-content:flex-end;margin-top:14px}
+.mark.pic{background:var(--line)!important}

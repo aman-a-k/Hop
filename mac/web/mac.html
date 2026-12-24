@@ -1,0 +1,253 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hop</title><link rel="icon" href="/icon.png"><link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/mac.css"></head><body>
+<canvas id="light" aria-hidden="true"></canvas>
+<div id="lost" role="alert" hidden>Hop has stopped. Open it again from the Dock or your Applications folder.</div>
+<aside id="side" aria-label="Recent transfers">
+  <div class="head"><h2>Recents</h2><button class="link" id="clear" hidden>Clear</button></div>
+  <ul class="list" id="list"></ul>
+  <p id="none">Files you send and receive show up here.</p>
+  <button id="folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.8 12 15.3l4.5-4.5M4.5 19.5h15"/></svg><span id="where1"></span></button>
+</aside>
+<main id="stage">
+  <nav id="bar" aria-label="Actions"><div class="caps"><button id="pick" title="Choose files"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Files</span></button><button id="pickdir" title="Choose a folder" aria-label="Folder"><svg viewBox="0 0 24 24"><path d="M3.5 7.2c0-1 .8-1.8 1.8-1.8h4l2 2.2h7.4c1 0 1.8.8 1.8 1.8v7.6c0 1-.8 1.8-1.8 1.8H5.300c-1 0-1.800-.8-1.800-1.800z"/></svg></button><button id="write" title="Send text or a link" aria-label="Text"><svg viewBox="0 0 24 24"><path d="M5 7V5.500h14V7M12 5.500v13M9.500 18.500h5"/></svg></button></div>
+  <div class="caps"><button id="prefs" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 8h9m4 0h3M4 16h3m4 0h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/></svg></button></div></nav>
+  <div id="you">
+    <ul id="near" hidden></ul>
+    <div id="orb"><svg id="ring" viewBox="0 0 200 200" aria-hidden="true"><defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="r1"/><stop offset="1" class="r2"/></linearGradient></defs><circle class="track" cx="100" cy="100" r="92"/><circle class="part" cx="100" cy="100" r="92" pathLength="100"/></svg>
+      <div class="ball"><svg viewBox="0 0 64 64" aria-hidden="true"><rect class="case" x="19" y="8" width="26" height="48" rx="6.500"/><rect class="glass" x="21.500" y="10.500" width="21" height="43" rx="4.200"/><circle class="eye" cx="32" cy="14.200" r="1.300"/></svg><svg class="tick" viewBox="0 0 64 64" aria-hidden="true"><path d="M18 33.500 28 43l19-22"/></svg></div></div>
+    <h1 id="dtitle"></h1><p id="dsub"></p>
+    <button class="link" id="fix" hidden></button>
+    <div id="ways" class="glass" role="group" aria-label="How to connect"><i></i>
+      <button data-way="wifi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 9.500a12.500 12.500 0 0 1 17 0M6.600 13a8 8 0 0 1 10.800 0M9.700 16.400a3.600 3.600 0 0 1 4.600 0"/><circle cx="12" cy="19" r=".6"/></svg><b>Wi&#8209;Fi</b><small></small></button>
+      <button data-way="direct"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.500 5.500 13.500H11L10 21.500l8.500-11.500h-6z"/></svg><b>Direct</b><small></small></button>
+      <button data-way="blue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 8 10 8-5 4.500v-17L17 8 7 16"/></svg><b>Bluetooth</b><small></small></button></div>
+  </div>
+  <button id="me" title="Connect a phone"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.500" y="5" width="15" height="10.500" rx="1.600"/><path d="M2.500 18.500h19"/></svg><span><b id="mename"></b><small id="show">Connect a phone</small></span></button>
+  <input type="file" id="files" multiple hidden><input type="file" id="dir" webkitdirectory hidden>
+</main>
+<dialog id="pair" aria-labelledby="ptitle"><div class="two"><div><h2 id="ptitle" tabindex="-1" autofocus>Connect a phone</h2>
+  <p class="soft" id="phelp"></p><p class="soft" id="alt">Phone not showing up? In the app, choose “Type the Mac’s address” and enter <b id="addr"></b></p>
+  <p class="soft" id="get"><b>No app yet?</b> Scan the code with your phone’s camera to install it from this Mac. Or open the address in Chrome and type <b id="code"></b>.</p></div>
+  <div id="qr" role="img" aria-label="Code that opens Hop on your phone"></div></div>
+  <div class="btns"><button class="push" id="hidepair">Done</button></div></dialog>
+<dialog id="text" aria-labelledby="th"><form method="dialog"><h2 id="th">Send text or a link</h2><textarea id="words" autofocus aria-label="Text to send"></textarea>
+<div class="btns"><button class="grey" value="">Cancel</button><button class="push" value="send">Send</button></div></form></dialog>
+<dialog id="ask" class="small" aria-labelledby="askname"><form method="dialog"><h2 id="askname" tabindex="-1" autofocus></h2><p class="num" id="asknum"></p>
+<p class="soft">Allow it if the phone shows this same number. Hop remembers the phone and will not ask again.</p>
+<div class="btns even"><button class="grey" value="decline">Decline</button><button class="push" value="allow">Allow</button></div></form></dialog>
+<dialog id="bt" aria-labelledby="bth"><h2 id="bth" tabindex="-1" autofocus>Bluetooth File Exchange</h2><p class="soft">This is macOS’s own Bluetooth sender, for phones without Hop. For a phone with Hop, choose Bluetooth in the window instead.</p>
+<ol><li>Pair the phone and this Mac once in <button class="link" data-open="bluetooth">Bluetooth settings</button>.</li>
+<li>To receive files, turn on Bluetooth Sharing in <button class="link" data-open="sharing">Sharing settings</button>. They land in Downloads.</li></ol>
+<div class="btns"><button class="grey" data-close>Close</button><button class="push" id="btsend">Choose files to send</button></div></dialog>
+<dialog id="dl" aria-labelledby="dlh"><h2 id="dlh" tabindex="-1" autofocus>Join your phone by hand</h2><p class="soft" id="dlwhy"></p><button class="grey" id="dlplace" style="margin:10px 0 4px" data-open="location" hidden>Open Location Services</button>
+<ol><li>Copy the password.</li><li>Click the Wi-Fi icon at the top of your screen and choose <b id="dlname"></b>.</li><li>Paste the password.</li></ol>
+<div class="btns"><button class="grey" data-close>Close</button><button class="grey" id="dlagain">Try again</button><button class="push" id="dlcopy">Copy password</button></div></dialog>
+<dialog id="set" aria-labelledby="seth"><h2 id="seth" tabindex="-1" autofocus>Settings</h2>
+<div class="group"><div class="opt"><div><b>Files from your phone</b><p class="soft" id="where"></p></div><button class="grey" id="change">Change</button></div>
+<label class="opt"><span><b>Open Hop when you log in</b><span class="soft">Your phone can then always find this Mac</span></span><input type="checkbox" role="switch" id="login"></label></div>
+<div class="group"><div class="opt"><div><b>Connection</b><p class="soft" id="health">See how good the link to your phone is</p></div><button class="grey" id="check">Check</button></div>
+<div class="opt"><div><b>Phones</b><p class="soft">Every phone will need to connect again</p></div><button class="grey bad" id="reset">Disconnect all</button></div></div>
+<div class="btns"><button class="link" id="quit">Quit Hop</button><button class="push" data-close>Done</button></div></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="/qrcode.js"></script><script src="/common.js"></script><script src="/stage.js"></script><script>
+const cid=rid(),sent=new Map(),sky=light($('#light')),held=new Map();let S=null,showCode=false,ever=false,qrFor='',nearFor='',asking='';
+function rid(){const b=crypto.getRandomValues(new Uint8Array(8));return [...b].map(x=>x.toString(16).padStart(2,'0')).join('')}
+/* Hop's own Mac window listens to this. A browser does not. */
+const own=window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.hop,tell=m=>own&&own.postMessage(m);let badge='';
+if(own)document.documentElement.classList.add('own');
+tell('busy:');
+addEventListener('beforepaste',e=>{if(!document.querySelector('dialog[open]'))e.preventDefault()}); // lets Paste work outside a text box
+const live=i=>['offered','moving','paused'].includes(i.state);
+
+function info(i){
+  const w=i.dir==='phone';
+  if(i.text)return w?'Text sent':'Text from your phone';
+  switch(i.state){
+    case 'offered':return `${size(i.size)}, tap Save on your phone`;
+    case 'moving':{const l=i.speed>1000?left((i.size-i.moved)/i.speed):'';return `${size(i.moved)} of ${size(i.size)}${l?', '+l:''}`}
+    case 'paused':return `Paused at ${size(i.moved)} of ${size(i.size)}`;
+    case 'done':return `${w?'Sent':'Received'}, ${size(i.size)} in ${took(i.took||0)}`;
+    case 'cancelled':return i.err||'Cancelled';
+    default:return i.err||'Failed';
+  }
+}
+const post=async(p,b)=>{try{const r=await api(p,b);if(!r.ok)toast(await r.text());return r.ok}catch{toast('Hop is not running. Open it again.');return false}};
+function acts(i){
+  if(i.text)return textActs(i);
+  if(live(i))return [['Cancel',i=>post('/api/cancel/'+i.id)]];
+  if(i.dir==='mac'&&i.state==='done')return [...(i.open?[['Open',i=>post('/api/launch/'+i.id)]]:[]),['Show',i=>post('/api/reveal/'+i.id)]];
+  if(i.dir==='phone'&&sent.has(i.id))return [['Send again',i=>offer(sent.get(i.id))]];
+  return [];
+}
+const orb=$('#orb'),centre=e=>{const r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]};
+/* Tells the light where this Mac and the phone are. */
+function place(){const m=centre($('#me').firstChild),y=centre(orb);sky.place([m[0],m[1]],y,orb.offsetWidth/2)}
+new ResizeObserver(place).observe($('#stage'));addEventListener('resize',place);
+let shown='',landedId='',over=false;
+function draw(){
+  ever=!!S.pname;
+  if(S.phone&&showCode&&!wasHere){showCode=false}wasHere=S.phone;
+  const net=S.addrs.length>0,h=headline(S.items),D=S.direct,near=!S.phone&&!h&&S.near.length>0;
+  const name=S.pname||'Your phone',its=/^your/i.test(name)?'your phone':name;
+
+  $('#mename').textContent=S.mac;$('#show').textContent=S.phone||ever?'This Mac':'Connect a phone';
+  $('#phelp').textContent=net?'Open Hop on your phone. Phones on the same Wi-Fi appear in this window, without internet.':'Join a Wi-Fi network first, or turn on your phone’s hotspot and join it from this Mac. It does not need internet.';
+  $('#alt').hidden=$('#get').hidden=$('#qr').hidden=!net;
+  if(net){
+    const u=`http://${S.addrs[0]}:${S.port}/p/${S.token}`;
+    if(u!==qrFor){qrFor=u;const q=qrcode(0,'M');q.addData(u);q.make();$('#qr').innerHTML=q.createSvgTag({cellSize:4,margin:0,scalable:true})}
+    $('#addr').textContent=`${S.addrs[0]}:${S.port}`;$('#code').textContent=S.code.slice(0,3)+' '+S.code.slice(3);
+  }
+  const pd=$('#pair');if(showCode&&!pd.open)pd.showModal();if(!showCode&&pd.open)pd.close();
+
+  // Phones that are new to this Mac float in the window. A click connects one.
+  $('#near').hidden=!near;orb.hidden=near;
+  const nk=JSON.stringify(S.near);
+  if(nk!==nearFor){nearFor=nk;$('#near').replaceChildren(...S.near.map(n=>{
+    const li=document.createElement('li'),b=document.createElement('button'),t=document.createElement('b'),s=document.createElement('small'),o=document.createElement('span');
+    o.className='ball';o.append(orb.querySelector('.ball svg').cloneNode(true));t.textContent=n.name;s.textContent='Click to connect';
+    b.onclick=async()=>{b.disabled=true;s.textContent='Connecting';const ok=await post('/api/invite/'+n.ip);setTimeout(()=>{b.disabled=false;s.textContent='Click to connect'},ok?8000:0)};
+    b.append(o,t,s);li.append(b);return li}))}
+
+  const q=S.asks[0],k=$('#ask');
+  if(q&&asking!==q.rid){asking=q.rid;$('#askname').textContent=`${q.name} wants to connect`;$('#asknum').textContent=q.num;if(!k.open)k.showModal();focus();tell('front')}
+  if(!q&&k.open){asking='';k.close()}
+  $('#where1').textContent=`Saved to ${S.save}`;$('#folder').title='Open the folder';$('#where').textContent=S.save;$('#login').checked=S.login;
+
+  // The three ways. The chosen one turns blue once the phone is there on it.
+  const W=$('#ways'),slow=S.via==='wifi'&&(S.band===2||S.pband===2),fast=S.via==='wifi'&&!slow&&S.pband>4;
+  W.style.setProperty('--at',ways.indexOf(S.way));W.classList.toggle('live',S.via===S.way);W.classList.toggle('wait',S.via!==S.way&&(S.way!=='wifi'));
+  for(const b of W.querySelectorAll('button')){const w=b.dataset.way;b.setAttribute('aria-pressed',w===S.way);
+    b.lastChild.textContent=w==='wifi'?(slow?'Slow, 2.4 GHz':fast?`Fast, ${S.pband} GHz`:'Same network'):w==='direct'?(D.on?'Connected':'Fastest, no network'):S.via==='blue'?'Connected, slow':'Slow, no network'}
+  $('[data-way=direct]').title=D.wifi?'This Mac leaves its Wi-Fi while files move, then goes back by itself':'';
+  $('[data-way=blue]').title='This Mac stays on its Wi-Fi';
+  const B=S.blue,trouble=!busy0(h)&&(S.way==='blue'&&B.err?[B.err,{privacy:'Open Privacy & Security',bluetooth:'Open Bluetooth settings'}[B.fix],()=>post('/api/open/'+B.fix)]
+    :D.err&&!D.joining?[D.err,D.fix==='retry'?'Try again':D.fix?'What to do':D.name?'Join by hand':'',D.fix==='retry'?()=>go('direct'):byHand]
+    :slow&&S.way==='wifi'?[`Connected, but over 2.4 GHz Wi-Fi, which is slow. Put ${S.band===2&&S.pband===2?'both':S.band===2?'this Mac':'your phone'} on your router’s 5 GHz network, or choose Direct.`,S.band===2?'Open Wi-Fi settings':'',()=>post('/api/open/wifi')]:null);
+  const fx=$('#fix');fx.hidden=near||!trouble||!trouble[1];if(!fx.hidden){fx.textContent=trouble[1].replace('Wi-Fi','Wi\u2011Fi');fx.onclick=trouble[2]}
+  if(!D.err&&$('#dl').open)$('#dl').close();
+
+  const c=document.body.classList,busy=!!h&&h.f<1,done=!!h&&h.f>=1;
+  c.toggle('here',S.phone);c.toggle('busy',busy);c.toggle('done',done);c.toggle('tophone',!!h&&h.dir==='phone');
+  orb.style.setProperty('--part',h?h.f:0);
+  $('#dtitle').textContent=busy?h.big:done?(h.dir==='phone'?'Sent':'Landed'):near?'':S.phone?name:D.joining||B.state==='join'?'Joining '+its:ever||D.known?'Looking for '+its:net?'Open Hop on your phone':'Join a Wi-Fi network';
+  const far=S.way==='blue'&&!/blue/.test(S.can||'');
+  $('#dsub').textContent=busy?[h.what,h.how].filter(Boolean).join(', ')+(S.via==='blue'&&/ h | min/.test(h.how)?'. Direct is much faster.':'')
+    :done?`${h.what}, ${h.how}`
+    :near?''
+    :trouble?trouble[0]
+    :D.asking?'macOS asks if Hop may use your location. Click Allow. Without it Hop cannot join a Wi-Fi by name. It never looks at where you are.'
+    :D.joining&&!S.phone?'Keep Hop open on it. This can take half a minute.'
+    :S.phone&&S.via!==S.way&&S.way==='direct'?'Switching to a direct link.'+(D.wifi?' This Mac leaves its Wi-Fi while files move, then goes back by itself.':'')
+    :S.phone&&S.via!==S.way&&S.way==='blue'?(far?'Tap Bluetooth in Hop on your phone once, so Android allows it.':B.state==='ask'?askBlue:'Switching to Bluetooth. Keep the two close.')
+    :S.phone?({direct:'Connected directly. ',blue:'Connected over Bluetooth, and this Mac stays on its Wi-Fi. '}[S.via]||'')+'Drop files anywhere to send them'
+    :S.way==='blue'?(B.state==='ask'?askBlue:B.state==='join'?'Found it. Opening a Bluetooth channel.':B.long?'Not found yet. Open Hop on the phone, tap Bluetooth there, and hold it close to this Mac.':'Open Hop on it and tap Bluetooth there. Nothing has to be paired in settings.')
+    :D.known&&!D.wifi?'Open Hop on it. The two find each other without any Wi-Fi. Files you drop now will wait.'
+    :ever||D.known?'Open Hop on it. On the same Wi-Fi it connects by itself. If you share none, choose Direct or Bluetooth.'
+    :ever?'Open Hop on it. Files you drop now will wait for it.'
+    :net?'It shows up here by itself when both are on the same Wi-Fi':'Or turn on your phone’s hotspot and join it from this Mac';
+  $('#dsub').textContent=$('#dsub').textContent.replace(/Wi-Fi/g,'Wi\u2011Fi');
+  sky.set({look:S.phone||h?0:1,near:S.phone?1:0,flow:busy?1:0,hue:h&&h.dir==='mac'?1:0});
+  if(done&&landed&&landedId!==landed.i.id){
+    landedId=landed.i.id;const pic=[landed.i.pic||''];
+    if(h.dir==='mac'){fly(centre(orb),centre($('#list')),pic);tell('ding')}
+    sky.land();
+  }
+  $('#clear').hidden=!S.items.some(i=>!live(i));$('#none').hidden=S.items.length>0;
+  drawList($('#list'),S.items,info,acts);
+  document.title=busy?h.big+' Hop':'Hop';
+  const b=busy?h.big:'';if(b!==badge)tell('busy:'+(badge=b));
+  place();
+}
+let wasHere=false;
+const ways=['wifi','direct','blue'],busy0=h=>!!h&&h.f<1,askBlue='macOS asks if Hop may use Bluetooth. Click Allow. You only do this once.';
+const go=way=>post('/api/way',{way});
+function byHand(){$('#dlwhy').textContent=S.direct.err;$('#dlname').textContent=S.direct.name;$('#dlplace').hidden=S.direct.fix!=='location';$('#dl').showModal()}
+
+async function send(batches){
+  for(const b of batches)if(b.files.length)await offer(b);
+}
+async function offer(b){
+  const pic=b.thumb??(b.thumb=await thumb((b.files.find(x=>/^(image|video)\//.test(x.file.type))||{}).file)),id=rid();
+  sent.set(id,b);
+  const files=b.files.map(({file,rel})=>{const f=rid();held.set(f,file);return {id:f,name:file.name,rel,size:file.size,mtime:file.lastModified}});
+  await post('/api/offer',{cid,batches:[{id,zip:!!b.zip,label:b.label||files[0].name,thumb:pic,files}]});
+}
+async function walk(entry,path,into){
+  if(entry.isFile){const f=await new Promise((a,b)=>entry.file(a,b));if(f.name!=='.DS_Store')into.push({file:f,rel:path+f.name});return}
+  const rd=entry.createReader();
+  for(;;){const l=await new Promise((a,b)=>rd.readEntries(a,b));if(!l.length)break;for(const e of l)await walk(e,path+entry.name+'/',into)}
+}
+let depth=0;
+const hover=y=>{document.body.classList.toggle('over',y);sky.set({over:y?1:0});if(!y)orb.style.translate=''};
+addEventListener('dragenter',e=>{e.preventDefault();depth++;hover(true)});
+addEventListener('dragleave',()=>{if(--depth<=0){depth=0;hover(false)}});
+addEventListener('dragover',e=>{
+  e.preventDefault();e.dataTransfer.dropEffect='copy';
+  // The phone leans towards what is being dragged.
+  const c=centre($('#you')),x=e.clientX-c[0],y=e.clientY-c[1],d=Math.hypot(x,y)||1,k=Math.min(16,d/9);orb.style.translate=`${x/d*k}px ${y/d*k}px`;
+});
+addEventListener('drop',async e=>{
+  e.preventDefault();depth=0;hover(false);const drop=[e.clientX,e.clientY];
+  const es=[...e.dataTransfer.items].filter(i=>i.kind==='file').map(i=>[i.webkitGetAsEntry&&i.webkitGetAsEntry(),i.getAsFile()]);
+  const loose=[],bs=[];
+  try{for(const [en,f] of es){
+    if(en&&en.isDirectory){const fs=[];await walk(en,'',fs);if(fs.length)bs.push({zip:true,label:en.name,files:fs});else toast(`${en.name} is empty`)}
+    else if(f)loose.push({file:f});
+  }}catch{toast('One of those items could not be read. Try Choose files.');return}
+  fly(drop,centre(orb),[...loose.map(x=>/^image\//.test(x.file.type)&&x.file.size<2e7?URL.createObjectURL(x.file):''),...bs.map(()=>'')]);
+  send([{files:loose},...bs]);
+});
+addEventListener('paste',e=>{
+  if(document.querySelector('dialog[open]'))return;
+  const fs=[...e.clipboardData.files],t=e.clipboardData.getData('text/plain');
+  if(fs.length)send([{files:fs.map(f=>({file:f.name==='image.png'?new File([f],`Pasted ${new Date().toTimeString().slice(0,8).replaceAll(':','.')}.png`,{type:f.type}):f}))}]);
+  else if(t.trim())sendWords(t);
+});
+$('#write').onclick=askText;
+$('#text').onclose=e=>{if(e.target.returnValue==='send')sendWords($('#words').value);e.target.returnValue=''};
+$('#pick').onclick=()=>own?tell('files'):$('#files').click();
+$('#pickdir').onclick=()=>$('#dir').click();
+$('#files').onchange=e=>{send([{files:[...e.target.files].map(file=>({file}))}]);e.target.value=''};
+$('#dir').onchange=e=>{const fs=[...e.target.files].filter(f=>f.name!=='.DS_Store');if(fs.length)send([{zip:true,label:fs[0].webkitRelativePath.split('/')[0],files:fs.map(file=>({file,rel:file.webkitRelativePath}))}]);e.target.value=''};
+$('#me').onclick=()=>{showCode=true;draw()};
+$('#hidepair').onclick=()=>$('#pair').close();$('#pair').onclose=()=>{showCode=false};
+$('#folder').onclick=()=>post('/api/open/folder');
+$('#ask').onclose=e=>{const r=asking,v=e.target.returnValue;e.target.returnValue='';if(r&&S.asks.some(a=>a.rid===r))post(`/api/ask/${r}/${v==='allow'?'allow':'decline'}`)};
+$('#btsend').onclick=()=>{$('#bt').close();post('/api/bluetooth')};
+for(const b of document.querySelectorAll('[data-way]'))b.onclick=()=>{S.way=b.dataset.way;draw();go(S.way)};
+$('#dlagain').onclick=()=>{$('#dl').close();go('direct')};
+$('#dlcopy').onclick=async()=>{try{await navigator.clipboard.writeText(S.direct.pass);toast('Password copied')}catch{toast('Could not copy. Try again.')}};
+/* A Mac without Wi-Fi looks for the phone's own network while Hop is in front. One that is on a Wi-Fi stays there. */
+setInterval(()=>{if(S&&S.way!=='blue'&&S.direct.known&&!S.direct.wifi&&!S.phone&&!S.direct.joining&&!S.direct.err&&document.visibilityState==='visible'&&document.hasFocus())api('/api/direct/look').catch(()=>{})},8000);
+$('#prefs').onclick=()=>$('#set').showModal();
+for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close();
+for(const b of document.querySelectorAll('[data-open]'))b.onclick=()=>post('/api/open/'+b.dataset.open);
+$('#login').onchange=e=>post('/api/set/login',{on:e.target.checked});
+$('#change').onclick=()=>post('/api/set/folder',{});
+$('#check').onclick=async e=>{const b=e.target,t=$('#health');b.disabled=true;t.textContent='Checking for a few seconds';try{const r=await api('/api/check');t.textContent=r.ok?(await r.json()).join('\n'):await r.text()}catch{t.textContent='Hop did not answer. Try again.'}b.disabled=false};
+$('#clear').onclick=()=>post('/api/clear');
+$('#reset').onclick=async()=>{$('#set').close();if(await post('/api/reset')){toast('All phones are disconnected.')}};
+let quitting=false;
+/* What the Mac's own toolbar and menus call. */
+window.hop=(what,n)=>{if(document.querySelector('dialog[open]'))return;({text:askText,bluetooth:()=>$('#bt').showModal(),settings:()=>$('#set').showModal(),connect:()=>$('#me').click(),wifi:()=>go('wifi'),direct:()=>go('direct'),blue:()=>go('blue'),clear:()=>$('#clear').click(),folder:()=>$('#folder').click(),
+  fly:()=>fly(centre($('#me')),centre(orb),Array(Math.min(n,6)).fill(''))})[what]?.()};
+/* The empty top of the window moves it, as in any Mac app. */
+if(own)addEventListener('contextmenu',e=>{if(!e.target.closest('textarea,#pair b,#health'))e.preventDefault()});
+if(own)addEventListener('mousedown',e=>{if(e.button===0&&e.clientY<52&&!e.target.closest('button,dialog'))tell(e.detail===2?'zoom':'drag')});
+$('#quit').onclick=async()=>{quitting=true;if(own){tell('quit');return}await post('/api/quit');document.body.className='plain';document.body.innerHTML='<main><h1>Hop has quit</h1><p class="soft">You can close this window. Open Hop again when you need it.</p></main>'};
+addEventListener('beforeunload',e=>{if(!quitting&&S&&S.items.some(i=>i.dir==='phone'&&live(i)))e.preventDefault()});
+
+let lost=0,ver='';
+const es=new EventSource('/api/events?cid='+cid+(own?'&own':''));
+es.addEventListener('state',e=>{lost=0;$('#lost').hidden=true;S=JSON.parse(e.data);if(ver&&S.v!==ver){quitting=true;location.reload();return}ver=S.v;draw()});
+es.addEventListener('bye',()=>{quitting=true;es.close();window.close();setTimeout(()=>{document.body.className='plain';document.body.innerHTML='<main><h1>Hop is open in another window</h1><p class="soft">You can close this one.</p></main>'},400)});
+es.addEventListener('pull',async e=>{
+  const p=JSON.parse(e.data),f=held.get(p.file);if(!f)return;
+  try{await fetch('/api/relay/'+p.rid,{method:'POST',headers:{'X-Hop':'1'},body:f.slice(p.start,p.end)})}
+  catch{ /* the phone paused, or the file changed on disk */
+    try{await f.slice(0,1).arrayBuffer()}catch{const i=S.items.find(i=>i.state==='moving'&&i.dir==='phone');toast(`${f.name} was moved or changed. Send it again.`)}
+  }
+});
+es.onerror=()=>{if(!quitting&&++lost>1)$('#lost').hidden=false};
+</script></body></html>
