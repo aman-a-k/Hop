@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hop: send files between Mac and Android</title>
+<meta name="description" content="Hop sends files, photos and text between a Mac and an Android phone over your own Wi-Fi. No cable, no account, no internet.">
+<meta property="og:title" content="Hop">
+<meta property="og:description" content="Send files, photos and text between a Mac and an Android phone. No cable, no account, no internet.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#1a83ff">
+<link rel="icon" href="/img/icon.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#08152c);--ink:light-dark(#071c42,#eef5ff);--soft:light-dark(#44597f,#a9bddd);--line:light-dark(#d5e3f7,#20375f);--link:light-dark(#0057d1,#7cc0ff);--field:light-dark(#e6f2ff,#0e2349)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px;scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,Roboto,"Segoe UI",system-ui,sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
+h1,h2,h3,p,ol{margin:0}
+h1,h2{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Inter Display",Inter,Roboto,system-ui,sans-serif;font-weight:700;letter-spacing:-.022em;line-height:1.06;text-wrap:balance}
+h1{font-size:clamp(38px,5.2vw,64px)}
+h2{font-size:clamp(30px,3.6vw,44px)}
+h3{font-size:21px;line-height:1.25;letter-spacing:-.01em}
+a{color:var(--link);text-underline-offset:3px}
+img{max-width:100%;display:block}
+:focus-visible{outline:3px solid currentColor;outline-offset:3px;border-radius:6px}
+.band{padding:clamp(48px,7vw,104px) max(5vw,20px)}
+.in{max-width:1160px;margin:auto}
+
+/* The top is the app icon's own blue sky, with its rings. */
+.sky{position:relative;overflow:hidden;color:#fff;background:radial-gradient(70% 60% at 50% 108%,#5fd4ff 0,#5fd4ff00 100%),linear-gradient(180deg,#0f6df0,#1577f7 45%,#0a55e2);padding-block:22px 0}
+.sky a{color:inherit}
+.rings{position:absolute;left:50%;bottom:0;width:2400px;height:1200px;translate:-50% 0;pointer-events:none;fill:none;stroke:#fff;stroke-width:1.6}
+.top{position:relative;display:flex;justify-content:space-between;align-items:center}
+.top .name{display:flex;align-items:center;gap:8px;font-weight:700;font-size:21px;letter-spacing:-.02em;text-decoration:none}
+.top img{width:42px;height:42px}
+.top nav{display:flex;gap:26px;font-weight:500;font-size:16px}
+.top nav a{text-decoration:none;padding:10px 0}.top nav a:hover{text-decoration:underline}
+.lead{position:relative;text-align:center;max-width:820px;margin:clamp(34px,5vw,64px) auto 0}
+.lead>p{font-size:clamp(18px,1.7vw,21px);line-height:1.45;margin:18px auto 28px;max-width:34em}
+.get{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+.get a{display:flex;align-items:center;gap:12px;text-align:left;text-decoration:none;background:#fff;color:#0648b8;border-radius:18px;padding:12px 24px 12px 18px;line-height:1.25;transition:translate .15s}
+.get a:hover{translate:0 -2px}
+.get a.second{background:#063f9f;color:#fff}
+.get b{display:block;font-size:18px}.get small{font-size:14px;opacity:.86}
+.get svg{width:28px;height:28px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+/* Mac, phone and the hop between them. */
+.scene{position:relative;max-width:1080px;margin:clamp(70px,9vw,120px) auto 0;padding:0 1% ;display:grid;grid-template-columns:minmax(0,1fr) 23%;gap:5%;align-items:end}
+.mac{border-radius:16px 16px 0 0;overflow:hidden;box-shadow:0 0 0 1px #ffffff40,0 24px 70px #00236b80;background:#23262d}
+.mac img{width:100%;height:auto;aspect-ratio:900/560;object-fit:cover;object-position:top}
+.phone{position:relative;aspect-ratio:9/16.2;border-radius:32px 32px 0 0;background:radial-gradient(75% 45% at 50% 38%,#0a3d8f,#050a14 100%);box-shadow:0 0 0 5px #0b1526,0 0 0 6px #ffffff55,0 24px 70px #00236b80;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:4px;color:#fff}
+.phone .orb{width:52%;margin-bottom:10px}
+.phone b{font-size:clamp(20px,3.1vw,36px);letter-spacing:-.02em;line-height:1.1}
+.phone span{font-size:clamp(11px,1.2vw,14px);color:#c3d0e6}
+.arc{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+
+.ways{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 clamp(24px,4vw,56px);margin-top:44px}
+.ways>div{border-top:2px solid var(--ink);padding-top:20px}
+.ways svg{width:34px;height:34px;fill:none;stroke:var(--link);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;margin-bottom:10px;display:block}
+.ways p{color:var(--soft);margin-top:8px}
+.ways em{font-style:normal;font-size:14px;font-weight:600;color:light-dark(#8a4b00,#ffc979);margin-left:6px;white-space:nowrap}
+.sub{color:var(--soft);font-size:19px;max-width:36em;margin-top:14px}
+
+.field{background:var(--field)}
+.set{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:56px clamp(32px,6vw,88px);margin-top:44px}
+.set ol{padding:0;list-style:none;counter-reset:n;margin-top:18px}
+.set li{counter-increment:n;position:relative;padding:0 0 18px 44px}
+.set li::before{content:counter(n);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;background:#0a66ea;color:#fff;font-weight:600;font-size:15px;display:grid;place-items:center}
+.why{color:var(--soft);font-size:16px;margin-bottom:18px}
+.btn{display:inline-block;background:#0a5fe0;color:#fff;text-decoration:none;font-weight:600;border-radius:14px;padding:11px 20px;margin-top:4px}
+.btn:hover{background:#064bb8}
+.link{border-top:2px solid var(--ink);margin-top:52px;padding-top:26px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:14px clamp(32px,6vw,88px)}
+
+.know{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:32px clamp(32px,6vw,88px)}
+.know dl{margin:0}.know dt{font-weight:650;font-size:18px}.know dd{margin:4px 0 26px;color:var(--soft);max-width:40em}
+footer{background:#063f9f;color:#fff;padding:34px max(5vw,20px) calc(34px + env(safe-area-inset-bottom,0px))}
+footer .in{display:flex;flex-wrap:wrap;gap:14px 32px;justify-content:space-between;align-items:center}
+footer a{color:#fff}
+footer details{flex-basis:100%;font-size:14px}footer summary{cursor:pointer;padding:6px 0}
+footer code{overflow-wrap:anywhere;font-size:13px}
+
+.ball{offset-path:path("M330 60C420-190 800-190 890 60");animation:hop 2.8s cubic-bezier(.45,.05,.55,.95) infinite}
+@keyframes hop{0%{offset-distance:0%;opacity:0}8%{opacity:1}88%{opacity:1}100%{offset-distance:100%;opacity:0}}
+@media(prefers-reduced-motion:reduce){.ball{animation:none;offset-distance:72%}html{scroll-behavior:auto}.get a{transition:none}}
+@media(max-width:760px){
+  .top nav{gap:18px}.top nav a:first-child{display:none}
+  .ways,.set,.know,.link{grid-template-columns:minmax(0,1fr)}.ways{gap:32px}
+  .scene{grid-template-columns:minmax(0,1fr) 30%;gap:4%;margin-top:84px}
+  .mac{border-radius:10px 10px 0 0}.mac img{aspect-ratio:1/1.05;object-position:78% top}
+  .phone{border-radius:20px 20px 0 0;box-shadow:0 0 0 3px #0b1526,0 0 0 4px #ffffff55}
+  .get a{width:100%;max-width:340px}
+}
+</style>
+</head>
+<body>
+<header class="sky band">
+  <svg class="rings" viewBox="0 0 2400 1200" aria-hidden="true"><circle cx="1200" cy="1200" r="260" opacity=".34"/><circle cx="1200" cy="1200" r="440" opacity=".28"/><circle cx="1200" cy="1200" r="620" opacity=".22"/><circle cx="1200" cy="1200" r="800" opacity=".16"/><circle cx="1200" cy="1200" r="980" opacity=".11"/><circle cx="1200" cy="1200" r="1160" opacity=".07"/></svg>
+  <div class="in">
+    <div class="top"><a class="name" href="#"><img src="/img/icon.png" alt="" width="42" height="42">Hop</a><nav aria-label="Page"><a href="#ways">Ways to connect</a><a href="#install">Install</a><a href="#know">Good to know</a></nav></div>
+    <div class="lead">
+      <h1>Send files between your Mac and Android phone</h1>
+      <p>Hop finds your phone, asks once, then moves files, photos and text both ways. It needs no cable, no account and no internet.</p>
+      <div class="get" id="get">
+        <a href="/download/Hop-2.4-Mac.zip" download data-os="mac"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.500" y="5" width="15" height="10.500" rx="1.600"/><path d="M2.500 18.500h19"/></svg><span><b>Download for Mac</b><small>macOS 13 or later, 8.7 MB</small></span></a>
+        <a class="second" href="/download/Hop-2.4.apk" download data-os="android"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.800" width="10" height="18.400" rx="2.400"/><path d="M11 18.300h2"/></svg><span><b>Download for Android</b><small>Android 10 or later, 125 KB</small></span></a>
+      </div>
+    </div>
+    <div class="scene">
+      <svg class="arc" viewBox="0 0 1080 480" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <div class="mac"><img src="/img/hop-mac.webp" width="1800" height="1240" alt="The Hop window on a Mac, sending a film to a phone over Wi-Fi, with recent transfers in the sidebar"></div>
+      <div class="phone" role="img" aria-label="Drawing of a phone receiving the film from the Mac">
+        <svg class="orb" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="o" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#7cc8ff"/><stop offset=".55" stop-color="#1478ff"/><stop offset="1" stop-color="#3fa4ff"/></linearGradient></defs><circle cx="60" cy="60" r="55" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="5"/><circle cx="60" cy="60" r="55" fill="none" stroke="#7ce8c6" stroke-width="5" stroke-linecap="round" pathLength="100" stroke-dasharray="42 100" transform="rotate(-90 60 60)"/><circle cx="60" cy="60" r="46" fill="url(#o)"/><g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><rect x="40" y="43" width="40" height="27" rx="4"/><path d="M34 77h52"/></g></svg>
+        <b>42%</b><span>Film.mkv</span>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="band" id="ways"><div class="in">
+  <h2>Three ways to connect</h2>
+  <p class="sub">Pick one on either device. Your files go straight from one to the other and never through a server.</p>
+  <div class="ways">
+    <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 9.500a12.500 12.500 0 0 1 17 0M6.600 13a8 8 0 0 1 10.800 0M9.700 16.400a3.600 3.600 0 0 1 4.600 0"/><circle cx="12" cy="19" r=".6"/></svg><h3>Wi-Fi</h3><p>Both devices on the same network. Start here. It is fast on 5 GHz and much slower on 2.4 GHz.</p></div>
+    <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.500 5.500 13.500H11L10 21.500l8.500-11.500h-6z"/></svg><h3>Direct <em>Experimental</em></h3><p>No network needed. The phone makes its own and the Mac joins it, so the Mac leaves its usual Wi-Fi until you are done.</p></div>
+    <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 8 10 8-5 4.500v-17L17 8 7 16"/></svg><h3>Bluetooth <em>Experimental</em></h3><p>No network needed, and the Mac keeps its Wi-Fi. It is slow, so use it for texts, documents and a few photos.</p></div>
+  </div>
+</div></section>
+
+<section class="band field" id="install"><div class="in">
+  <h2>Install it on both devices</h2>
+  <p class="sub">Hop is not in the App Store or on Google Play, so each system asks you to confirm it once.</p>
+  <div class="set">
+    <div><h3>On your Mac</h3>
+      <ol>
+        <li>Download Hop, open the zip and drag Hop into your Applications folder.</li>
+        <li>Open Hop. macOS says it can’t check the app. Click Done, and don’t move it to the Bin or Trash.</li>
+        <li>Open System Settings, then Privacy &amp; Security. Scroll down to the message about Hop and click Open Anyway.</li>
+        <li>Allow the local network and the Downloads folder when macOS asks.</li>
+      </ol>
+      <p class="why">macOS shows this because Hop is not notarised by Apple. <a href="https://support.apple.com/en-au/102445">Read Apple’s advice</a> first if you are unsure.</p>
+      <p><a class="btn" href="/download/Hop-2.4-Mac.zip" download>Download for Mac</a></p>
+    </div>
+    <div><h3>On your Android phone</h3>
+      <ol>
+        <li>Open this page on the phone and download Hop.</li>
+        <li>Open the downloaded file. Android asks whether your browser may install apps. Allow it.</li>
+        <li>Tap Install. Android may warn that it does not know the developer.</li>
+        <li>Turn that browser permission off again afterwards if you like. Hop does not need it.</li>
+      </ol>
+      <p class="why">In some countries Android now limits apps from developers who have not registered with Google, and Hop’s has not.</p>
+      <p><a class="btn" href="/download/Hop-2.4.apk" download>Download for Android</a></p>
+    </div>
+  </div>
+  <div class="link"><h3>Connect them once</h3><p>Put both on the same Wi-Fi and open Hop on each. Click your phone on the Mac, check that both show the same number, and allow it. After that they reconnect by themselves.</p></div>
+</div></section>
+
+<section class="band" id="know"><div class="in know">
+  <h2>Good to know</h2>
+  <dl>
+    <dt>Where do my files go?</dt><dd>On the Mac, into Downloads, or another folder you choose in Settings. On the phone, into a Hop folder inside Downloads.</dd>
+    <dt>Is it private?</dt><dd>The link between the Hop app and your Mac is encrypted, and a new phone can only connect after you allow it.</dd>
+    <dt>What if a transfer is interrupted?</dt><dd>It continues by itself when the two devices see each other again.</dd>
+    <dt>My phone does not show up. What now?</dt><dd>Check that both are on the same Wi-Fi. Some college and office networks hide devices from each other. There, choose “Type the Mac’s address” in the phone app, or use your phone’s hotspot.</dd>
+    <dt>What does Experimental mean?</dt><dd>Direct and Bluetooth are new and have not been proven on many devices yet. If one fails, use Wi-Fi.</dd>
+    <dt>Does it work with iPhone or Windows?</dt><dd>No. Hop is for a Mac and an Android phone.</dd>
+  </dl>
+</div></section>
+</main>
+
+<footer><div class="in"><span>Hop 2.4, December 2026</span><span><a href="/download/Hop-2.4-Mac.zip" download>Mac</a> &nbsp; <a href="/download/Hop-2.4.apk" download>Android</a> &nbsp; <a href="https://github.com/aman-a-k/Hop">Source on GitHub</a></span>
+<details><summary>Check your download (SHA-256)</summary><p>Hop-2.4-Mac.zip<br><code>cd0c832b829a421181b692e8624a6da3c83ffd644bc62a4c02b6c5f4870b151c</code></p><p>Hop-2.4.apk<br><code>2eee8e187ef5574ac732bf7e5964b770071fec8f88a22c9faac6ba1d8e7c6c6e</code></p></details></div></footer>
+<script>
+{
+  // Put the button for this device first.
+  if (/Android/i.test(navigator.userAgent)) {
+    const get = document.getElementById('get'), phone = get.querySelector('[data-os=android]'), mac = get.querySelector('[data-os=mac]');
+    get.prepend(phone); phone.classList.remove('second'); mac.classList.add('second');
+  }
+  // The white ball that hops from the Mac to the phone, as in the app's icon.
+  const scene = document.querySelector('.scene'), arc = scene.querySelector('.arc');
+  const draw = () => {
+    const box = scene.getBoundingClientRect(), m = scene.querySelector('.mac').getBoundingClientRect(), p = scene.querySelector('.phone').getBoundingClientRect();
+    const x1 = m.left - box.left + m.width * .72, y1 = m.top - box.top - 14, x2 = p.left - box.left + p.width / 2, y2 = p.top - box.top - 22;
+    const up = Math.min(y1, y2) - Math.min(86, box.width * .13), d = `M${x1} ${y1}C${x1 + (x2 - x1) * .2} ${up} ${x1 + (x2 - x1) * .8} ${up} ${x2} ${y2}`;
+    arc.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
+    arc.innerHTML = `<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="${x1}" x2="${x2}" y1="0" y2="0"><stop stop-color="#fff" stop-opacity=".1"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><path d="${d}" fill="none" stroke="url(#g)" stroke-width="9" stroke-linecap="round" opacity=".55"/><circle class="ball" r="13" fill="#fff"/>`;
+    arc.querySelector('.ball').style.offsetPath = `path("${d}")`;
+  };
+  const watch = new ResizeObserver(draw); watch.observe(scene);
+}
+</script>
+</body>
+</html>
