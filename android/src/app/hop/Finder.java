@@ -22,7 +22,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Looks for Macs that run Hop: Bonjour, plus a short question to every device nearby for networks that drop Bonjour. */
+/** Looks for Macs and phones that run Hop: Bonjour, plus a short question to every device nearby for networks that drop Bonjour. */
 final class Finder {
     interface Seen {
         void found(Mac m);
@@ -96,6 +96,7 @@ final class Finder {
         m.name = o.optString("name");
         m.fp = n.seen();
         m.invite = o.optBoolean("invite");
+        m.phone = "phone".equals(o.optString("kind"));
         if (m.id.isEmpty()) throw new IOException("not Hop");
         return m;
     }

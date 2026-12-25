@@ -24,6 +24,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"runtime"
 	"slices"
@@ -181,7 +182,7 @@ type near struct {
 
 func (h *Hub) who(w http.ResponseWriter, r *http.Request) {
 	out := h.about()
-	if n := r.Header.Get("X-Hop-Phone"); n != "" && r.TLS != nil && !h.isPhone(r) {
+	if n := nameOf(r); n != "" && r.TLS != nil && !h.isPhone(r) {
 		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 		h.mu.Lock()
 		p := h.near[ip]
@@ -366,6 +367,14 @@ func (h *Hub) answer(w http.ResponseWriter, r *http.Request) {
 	}
 	h.dirty = true
 	w.WriteHeader(204)
+}
+
+// nameOf returns what the phone calls itself. Headers carry plain letters only, so the full name comes encoded.
+func nameOf(r *http.Request) string {
+	if n, err := url.PathUnescape(r.Header.Get("X-Hop-Name")); err == nil && n != "" {
+		return n
+	}
+	return r.Header.Get("X-Hop-Phone")
 }
 
 func phoneName(s string) string {

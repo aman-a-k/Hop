@@ -188,6 +188,7 @@ final class Net {
         c.setRequestMethod(method);
         c.setRequestProperty("X-Hop", "1");
         c.setRequestProperty("X-Hop-Phone", Engine.phoneName());
+        c.setRequestProperty("X-Hop-Name", android.net.Uri.encode(Engine.device)); // the same with every letter it has
         c.setRequestProperty("X-Hop-Can", Engine.can);
         c.setRequestProperty("Accept-Encoding", "identity");
         if (!mac.token.isEmpty()) c.setRequestProperty("Cookie", "hop_phone=" + mac.token);

@@ -88,6 +88,7 @@ func runWindow(cfg *Config, ensure func() (*Config, error)) error {
 		{Cmd: sel("hopShow:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.show() }},
 		{Cmd: sel("hopFiles:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.pick() }},
 		{Cmd: sel("hopText:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.page("text") }},
+		{Cmd: sel("hopAuto:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.page("auto") }},
 		{Cmd: sel("hopWifi:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.page("wifi") }},
 		{Cmd: sel("hopDirect:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.page("direct") }},
 		{Cmd: sel("hopBluetooth:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.page("blue") }},
@@ -407,7 +408,7 @@ func (u *window) menus() {
 	add("Edit", item{"Undo", "undo:", "z", 0}, item{"Redo", "redo:", "z", cmd | shift}, item{},
 		item{"Cut", "cut:", "x", 0}, item{"Copy", "copy:", "c", 0}, item{"Paste", "paste:", "v", 0}, item{"Select All", "selectAll:", "a", 0})
 	add("Phone", item{"Connect a Phone…", "hopConnect:", "", 0}, item{},
-		item{"Use Wi-Fi", "hopWifi:", "1", 0}, item{"Use Direct", "hopDirect:", "2", 0}, item{"Use Bluetooth", "hopBluetooth:", "3", 0})
+		item{"Pick the Fastest Way", "hopAuto:", "1", 0}, item{"Use Wi-Fi", "hopWifi:", "2", 0}, item{"Use Direct", "hopDirect:", "3", 0}, item{"Use Bluetooth", "hopBluetooth:", "4", 0})
 	add("View", item{"Enter Full Screen", "toggleFullScreen:", "f", cmd | 1<<18})
 	w := add("Window", item{"Minimize", "performMiniaturize:", "m", 0}, item{"Zoom", "performZoom:", "", 0}, item{},
 		item{"Hop", "hopShow:", "0", 0})

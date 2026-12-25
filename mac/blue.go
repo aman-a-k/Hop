@@ -12,16 +12,21 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 )
 
-// Three ways lead to the phone, and either side can choose one:
+// Three ways lead to the phone. Hop picks by itself, which is called auto, or either side can choose one:
 //
-//	wifi    both are on the same network. This is what Hop starts with.
+//	wifi    both are on the same network
 //	direct  the phone makes a network for this Mac alone (direct.go)
 //	blue    Bluetooth: slow, but it needs no network, and this Mac stays on its Wi-Fi
+//
+// By itself Hop takes the network that both are on. Without one, the phone asks for this Mac over Bluetooth as soon as
+// Hop is open there, and Hop's window answers. Files start that way, and move to something faster when there is any. A
+// Mac that is on a Wi-Fi never leaves it for that, unless someone chooses Direct.
 //
 // For Bluetooth the phone announces itself, and Hop's window opens a channel to it (blue_darwin.go). It has to be the
 // window, because macOS asks a person before an app may use Bluetooth. There is nothing to pair in the system's
@@ -31,7 +36,8 @@ import (
 const blueIP = "198.51.100.66"
 
 type blue struct {
-	want   bool          // someone chose Bluetooth, or it is needed to agree on a direct link
+	want   bool          // someone chose Bluetooth, the phone asked for it, or it is needed to agree on a direct link
+	since  time.Time     // when that began
 	wake   chan struct{} // closed when the window should look again at what to do
 	port   int           // where the window brings the phone's connections
 	helper time.Time     // when the window last asked
@@ -49,9 +55,10 @@ type blueNews struct {
 }
 
 type blueJob struct {
-	Mode string // off, on, or listen: only answer a phone whose owner chose Bluetooth there
+	Mode string // off, on, or listen: only answer a phone that asks for this Mac
 	Port int
 	ID   string
+	New  bool // this Mac knows no phone yet, so any that asks may come
 }
 
 // blueConn makes a connection that came through the tunnel look like one from outside, which it is. Requests from
@@ -100,6 +107,9 @@ func (h *Hub) via() string {
 }
 
 func (h *Hub) wantBlue(yes bool) {
+	if yes && !h.blue.want {
+		h.blue.since = time.Now()
+	}
 	if h.blue.want = yes; !yes {
 		h.blue.now = blueNews{}
 	}
@@ -111,7 +121,7 @@ func (h *Hub) wakeBlue() {
 	h.blue.wake, h.dirty = make(chan struct{}), true
 }
 
-// choose is a click on one of the three ways, on this Mac or on the phone.
+// choose is a click on one of the ways, on this Mac or on the phone.
 func (h *Hub) choose(w http.ResponseWriter, r *http.Request) {
 	var q struct{ Way string }
 	if !readJSON(w, r, &q) {
@@ -120,9 +130,9 @@ func (h *Hub) choose(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	via, direct := h.via(), h.direct.joined || h.direct.joining || h.directOn()
 	switch q.Way {
-	case "wifi", "blue":
+	case "auto", "wifi", "blue":
 		h.direct.err = ""
-		h.wantBlue(q.Way == "blue")
+		h.wantBlue(q.Way == "blue" || q.Way == "auto" && via == "blue")
 	case "direct":
 		// When Bluetooth is the only link, the two agree on the direct one through it, and then it closes.
 		h.wantBlue(via == "blue")
@@ -144,9 +154,7 @@ func (h *Hub) choose(w http.ResponseWriter, r *http.Request) {
 // settle makes the choice match what there is, after a direct link has ended or could not be made.
 func (h *Hub) settle() {
 	if v := h.via(); h.way == "direct" && v != "direct" && (v != "" || h.direct.err == "") {
-		if h.way = "wifi"; v == "blue" {
-			h.way = v
-		}
+		h.way = "auto"
 	}
 	h.dirty = true
 }
@@ -162,9 +170,24 @@ func (h *Hub) blueMode() string {
 	case h.blue.want:
 		return "on"
 	case h.cfg.Blue && (!h.phoneHere() || h.silent()) && !h.direct.joining && !h.direct.joined:
+		if h.way == "auto" && h.waiting() {
+			return "on" // files wait here, so go to the phone even if nobody has opened Hop there
+		}
 		return "listen"
 	}
 	return "off"
+}
+
+// waiting tells whether files are here for a phone that is away.
+func (h *Hub) waiting() bool {
+	return slices.ContainsFunc(h.batches, func(b *Batch) bool { return b.Dir == "phone" && b.live() })
+}
+
+// restBlue lets go of Bluetooth when the phone that asked for it has been gone for a while. The next time it asks again.
+func (h *Hub) restBlue() {
+	if h.way == "auto" && h.blue.want && !h.phoneHere() && len(h.asks) == 0 && time.Since(h.phoneAt) > time.Minute && time.Since(h.blue.since) > 90*time.Second {
+		h.wantBlue(false)
+	}
 }
 
 // blueNext tells the window what to do. It answers at once when that has changed, and otherwise after a while.
@@ -173,7 +196,7 @@ func (h *Hub) blueNext(w http.ResponseWriter, r *http.Request) {
 	for {
 		h.mu.Lock()
 		h.blue.helper = time.Now()
-		j, wake := blueJob{h.blueMode(), h.blue.port, h.cfg.ID}, h.blue.wake
+		j, wake := blueJob{h.blueMode(), h.blue.port, h.cfg.ID, h.cfg.Phone == ""}, h.blue.wake
 		h.mu.Unlock()
 		if j.Mode != r.URL.Query().Get("mode") {
 			writeJSON(w, j)
@@ -202,7 +225,9 @@ func (h *Hub) blueDone(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if n.Asked && !h.blue.want && (!h.phoneHere() || h.silent()) {
-		h.way = "blue"
+		if h.way != "auto" {
+			h.way = "blue"
+		}
 		h.wantBlue(true)
 	}
 	if h.blue.want {
@@ -225,7 +250,7 @@ func (h *Hub) blueDone(w http.ResponseWriter, r *http.Request) {
 
 // A radio finds the phone and opens a channel to it. It returns when it has one or when ctx ends.
 // While listen is true it only goes to a phone that asks for it.
-type radio func(ctx context.Context, id string, listen *atomic.Bool, tell func(blueNews)) (io.ReadWriteCloser, error)
+type radio func(ctx context.Context, j blueJob, listen *atomic.Bool, tell func(blueNews)) (io.ReadWriteCloser, error)
 
 // blueHelper does what the background copy wants done with Bluetooth, for as long as the window's process lives.
 func blueHelper(cfg func() *Config, find radio) {
@@ -291,7 +316,7 @@ func blueHelper(cfg func() *Config, find radio) {
 
 func blueWork(ctx context.Context, j blueJob, listen *atomic.Bool, find radio, tell func(blueNews)) {
 	for fails := 0; ctx.Err() == nil; {
-		line, err := find(ctx, j.ID, listen, tell)
+		line, err := find(ctx, j, listen, tell)
 		if err != nil {
 			if ctx.Err() == nil {
 				n := blueNews{State: "look", Log: err.Error()}

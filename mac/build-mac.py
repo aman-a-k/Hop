@@ -23,7 +23,7 @@ for t,s in ((b'icp4',16),(b'icp5',32),(b'ic07',128),(b'ic08',256),(b'ic09',512),
     f=io.BytesIO(); src.resize((s,s),Image.LANCZOS).save(f,'PNG'); icns+=t+struct.pack('>I',len(f.getvalue())+8)+f.getvalue()
 open(app+'/Resources/Hop.icns','wb').write(b'icns'+struct.pack('>I',len(icns)+8)+icns)
 plistlib.dump({'CFBundleName':'Hop','CFBundleDisplayName':'Hop','CFBundleIdentifier':'app.hop.transfer','CFBundleExecutable':'Hop','CFBundleIconFile':'Hop',
- 'CFBundlePackageType':'APPL','CFBundleShortVersionString':'2.4','CFBundleVersion':'28','LSMinimumSystemVersion':'13.0','NSPrincipalClass':'NSApplication','LSApplicationCategoryType':'public.app-category.utilities',
+ 'CFBundlePackageType':'APPL','CFBundleShortVersionString':'3.0','CFBundleVersion':'30','LSMinimumSystemVersion':'13.0','NSPrincipalClass':'NSApplication','LSApplicationCategoryType':'public.app-category.utilities',
  'NSAppTransportSecurity':{'NSAllowsLocalNetworking':True,'NSAllowsArbitraryLoadsInWebContent':True},'NSHighResolutionCapable':True,
  'NSDownloadsFolderUsageDescription':'Hop saves files from your phone in Downloads.',
  # Files and folders can be dropped on the Dock icon, but Hop never offers to open them.

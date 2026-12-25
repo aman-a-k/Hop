@@ -20,12 +20,13 @@ import java.net.NetworkInterface;
 import java.security.SecureRandom;
 
 /**
- * A private 5 GHz Wi-Fi that this phone makes for the Mac alone, so the two need no network in common.
- * The phone stays on its own Wi-Fi or mobile data meanwhile. To the Mac it looks like any other Wi-Fi.
+ * A private 5 GHz Wi-Fi that this phone makes for the other device alone, so the two need no network in common.
+ * The phone stays on its own Wi-Fi or mobile data meanwhile. To a Mac it looks like any other Wi-Fi. Another phone
+ * joins with Join, and keeps its own Wi-Fi too.
  */
 final class Direct {
     static final int OFF = 0, STARTING = 1, UP = 2;
-    private static final String PREFIX = "192.168.49."; // what Android uses for such a network, unless that range is taken
+    static final String PREFIX = "192.168.49."; // what Android uses for such a network, unless that range is taken
 
     private final Context ctx;
     private final Runnable changed;

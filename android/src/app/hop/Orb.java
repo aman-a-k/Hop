@@ -10,14 +10,15 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SweepGradient;
 import android.view.View;
+import android.view.ViewGroup;
 
-/** The Mac as a glass ball, as AirDrop shows a device, with the progress as a ring around it. */
+/** The other device as a glass ball, as AirDrop shows a device, with the progress as a ring around it. */
 final class Orb extends View {
     private final Ui ui;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF box = new RectF();
     private Shader ball, shine, floor, send, get;
-    private boolean away, done, toMac = true;
+    private boolean away, done, toMac = true, phone;
     private float part, pos, ringed, tick;
 
     Orb(Ui u) {
@@ -26,6 +27,18 @@ final class Orb extends View {
         ring.setStyle(Paint.Style.STROKE);
         ring.setStrokeCap(Paint.Cap.ROUND);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+
+    /** The glow is a little larger than the view. */
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (getParent() instanceof ViewGroup) ((ViewGroup) getParent()).setClipChildren(false);
+    }
+
+    Orb phone(boolean yes) {
+        phone = yes;
+        invalidate();
+        return this;
     }
 
     /** part is how much has arrived, or less than 0 when nothing moves. */
@@ -76,7 +89,7 @@ final class Orb extends View {
             ring.setColor(ui.line);
             ring.setStrokeWidth(ui.dp(1));
             c.drawCircle(x, y, r, ring);
-            mac(c, x, y, r / 32f, true);
+            device(c, x, y, r / 32f, true);
         } else {
             p.setShader(ball);
             p.setShadowLayer(ui.dp(14), 0, ui.dp(7), 0x590050DC);
@@ -91,7 +104,7 @@ final class Orb extends View {
             ring.setColor(0x59FFFFFF);
             ring.setStrokeWidth(ui.dp(1));
             c.drawCircle(x, y, r - ui.dp(.5f), ring);
-            if (tick < .5f) mac(c, x, y, r / 32f * (1 - tick), false);
+            if (tick < .5f) device(c, x, y, r / 32f * (1 - tick), false);
             else {
                 float s = r / 32f * (tick * 2 - 1);
                 ring.setColor(0xFFFFFFFF);
@@ -120,12 +133,21 @@ final class Orb extends View {
         if (ringed != wantRing || tick != wantTick || part >= 0 && pos != wantPos) postInvalidateOnAnimation();
     }
 
-    /** A MacBook, drawn in a box 64 wide around the middle. */
-    private void mac(Canvas c, float x, float y, float s, boolean outline) {
+    /** A MacBook or a phone, drawn in a box 64 wide around the middle. */
+    private void device(Canvas c, float x, float y, float s, boolean outline) {
         if (s <= 0) return;
         s *= .92f;
         ring.setColor(outline ? ui.soft : 0xFFFFFFFF);
         ring.setStrokeWidth(2.6f * s);
+        if (phone) {
+            box.set(x - 9.5f * s, y - 17 * s, x + 9.5f * s, y + 17 * s);
+            p.setShader(null);
+            p.setColor(0x2EFFFFFF);
+            if (!outline) c.drawRoundRect(box, 4 * s, 4 * s, p);
+            c.drawRoundRect(box, 4 * s, 4 * s, ring);
+            c.drawLine(x - 3 * s, y - 12.5f * s, x + 3 * s, y - 12.5f * s, ring);
+            return;
+        }
         box.set(x - 15 * s, y - 13 * s, x + 15 * s, y + 7 * s);
         p.setShader(null);
         p.setColor(0x2EFFFFFF);

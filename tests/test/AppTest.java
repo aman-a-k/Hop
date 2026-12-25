@@ -295,7 +295,7 @@ public class AppTest {
             if (off || server == null || field("voice") == null) { s.getOutputStream().write(255); s.close(); continue; }
             s.getOutputStream().write((Boolean) field("ask") ? 1 : 0); now = s; s.setTcpNoDelay(true); s.setReceiveBufferSize(16384);
             // The simulated radio passes bytes on in small bits with long pauses, so it is only used once.
-            if (n++ > 0) { new Thread(() -> { try { blue.carry(s.getInputStream(), s.getOutputStream(), s); } catch (IOException e) { e.printStackTrace(); } }).start(); continue; }
+            if (n++ > 0) { new Thread(() -> { try { blue.carry(s.getInputStream(), s.getOutputStream(), s, false); } catch (IOException e) { e.printStackTrace(); } }).start(); continue; }
             android.bluetooth.BluetoothSocket b = ((ShadowBluetoothServerSocket) org.robolectric.shadow.api.Shadow.extract(server)).deviceConnected(android.bluetooth.BluetoothAdapter.getDefaultAdapter().getRemoteDevice("AA:BB:CC:DD:EE:FF"));
             ShadowBluetoothSocket x = org.robolectric.shadow.api.Shadow.extract(b); pump(s.getInputStream(), x.getInputStreamFeeder(), s, b); pump(x.getOutputStreamSink(), s.getOutputStream(), s, b); } } catch (Exception e) { e.printStackTrace(); } }
         static void pump(InputStream in, OutputStream out, Closeable a, Closeable b) { Thread t = new Thread(() -> { try { byte[] x = new byte[4096]; for (int n; (n = in.read(x)) > 0; ) { out.write(x, 0, n); out.flush(); } } catch (IOException e) { } finally { try { a.close(); out.close(); b.close(); } catch (IOException e) { } } }); t.setDaemon(true); t.start(); }
@@ -351,7 +351,7 @@ public class AppTest {
 
         // From there to a direct link: Bluetooth is how the two agree on it.
         t0 = System.nanoTime(); byText(d, "Direct").performClick(); try { until("direct", 25, () -> e.via().equals("direct")); } catch (AssertionError x) { fail("via " + e.via() + " way " + e.way + " host " + e.mac.host + " tunnel " + e.mac.tunnel + " direct " + e.direct.state + " " + e.direct.joined + " " + e.direct.error + " on " + e.on + " mac " + mac("via") + mac("way") + P2p.sh("ip addr show; iptables -S INPUT")); } System.out.println("direct in " + (System.nanoTime() - t0) / 1_000_000 + " ms"); shot(a, "w6-direct");
-        until("the Mac says direct", 5, () -> mac("via").equals("direct") && mac("way").equals("direct")); until("Bluetooth is off again", 10, () -> e.blue.port == 0);
+        until("the Mac says direct", 5, () -> mac("via").equals("direct") && mac("way").equals("direct")); until("Bluetooth is off again", 10, () -> e.blue.lines.isEmpty());
         } finally { win.destroyForcibly(); P2p.sh("sh /tmp/join-wifi; ip addr flush dev ifb0"); }
     }
 

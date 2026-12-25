@@ -100,9 +100,11 @@ body:not(.here):not(.busy):not(.done) #orb .eye{fill:currentColor}
 .busy #dtitle{font:600 46px/1.05 ui-rounded,"SF Pro Rounded",-apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 #dsub{color:var(--dim);max-width:44ch;margin-top:5px;overflow-wrap:anywhere;text-wrap:balance;font-variant-numeric:tabular-nums;min-height:1.4em}
 #fix{margin-top:8px;font-weight:500}
-/* The three ways to the phone. The pill slides to the chosen one and turns blue once the phone is there. */
-#ways{position:relative;display:grid;grid-template-columns:repeat(3,132px);padding:4px;border-radius:22px;margin-top:20px;--at:0}
-#ways i{position:absolute;left:4px;top:4px;bottom:4px;width:132px;border-radius:18px;translate:calc(var(--at)*100%) 0;transition:translate .5s var(--spring),background .3s;
+/* How the two are connected, and the ways to the phone behind it. The pill slides to the chosen one and turns blue once the phone is there. */
+#how{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 14px 0 11px;border-radius:15px;margin-top:16px;font-size:12px;font-weight:600}
+#how svg{width:15px;height:15px;color:var(--blue)}
+#ways{position:relative;display:grid;grid-template-columns:repeat(4,118px);padding:4px;border-radius:22px;margin-top:12px;--at:0}#ways[hidden],#how[hidden]{display:none}
+#ways i{position:absolute;left:4px;top:4px;bottom:4px;width:118px;border-radius:18px;translate:calc(var(--at)*100%) 0;transition:translate .5s var(--spring),background .3s;
   background:var(--pill);box-shadow:inset 0 .5px 0 var(--edge),0 0 0 .5px var(--rim),0 2px 8px rgba(0,20,60,.14)}
 #ways.live i{background:linear-gradient(180deg,#3D9DFF,#0A6CFF);box-shadow:inset 0 .5px 0 rgba(255,255,255,.5),0 3px 12px rgba(0,90,230,.36)}
 #ways.wait i{animation:wait 1.4s ease-in-out infinite}@keyframes wait{50%{opacity:.45}}

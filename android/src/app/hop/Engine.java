@@ -1,7 +1,5 @@
 package app.hop;
 
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -15,10 +13,8 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.os.StatFs;
-import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Log;
 
@@ -29,7 +25,6 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -54,14 +49,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.HttpsURLConnection;
 
-/** Everything that happens without a screen: the link to the Mac, sending, receiving and pairing. */
+/** Everything that happens without a screen: the link to the Mac or the other phone, sending, receiving and pairing. */
 final class Engine {
     interface Watcher {
         void changed();
         void say(String text);
     }
 
-    /** A first connection in progress. Both the Mac and the person holding the phone have to agree. */
+    /** A first connection in progress. Both sides have to agree. */
     static final class Pairing {
         final Mac mac;
         volatile String number = "", error = "";
@@ -71,14 +66,14 @@ final class Engine {
         }
     }
 
-    /** Files on their way to the Mac. */
+    /** Files on their way out. */
     static final class Up {
         final List<Item> items = new ArrayList<>();
         String label = "";
         boolean folder;
         long size;
         volatile String id = "", error = "";
-        volatile boolean stop;
+        volatile boolean stop, asking; // the other person has not agreed yet
         String title() {
             return folder || items.size() < 2 ? label : label + " and " + (items.size() - 1) + " more";
         }
@@ -103,9 +98,12 @@ final class Engine {
         return me;
     }
 
-    private static String device = "Android phone";
+    static String device = "Android phone";
     final Context ctx;
-    private final SharedPreferences prefs;
+    final SharedPreferences prefs;
+    final String id, name; // of this phone, for other phones
+    final Server server;
+    final Saver saver;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Watcher> watchers = new CopyOnWriteArrayList<>();
     private final ExecutorService pool = Executors.newCachedThreadPool(), sending = Executors.newSingleThreadExecutor(), saving = Executors.newSingleThreadExecutor();
@@ -117,7 +115,8 @@ final class Engine {
     volatile boolean on;
     private volatile long sentAt = System.nanoTime() - 60_000_000_000L; // when bytes of a file last went out
     volatile String macVersion = "";
-    volatile List<Row> rows = Collections.emptyList();
+    private volatile List<Row> theirs = Collections.emptyList(); // as the other side reports them
+    volatile List<Row> rows = Collections.emptyList(); // those, and what other phones send here
     volatile Pairing pairing;
     final List<Up> ups = new CopyOnWriteArrayList<>();
     final Map<String, Object> downs = new ConcurrentHashMap<>();
@@ -127,7 +126,9 @@ final class Engine {
     private int visible;
     private volatile HttpsURLConnection link;
     final Direct direct;
+    final Join join;
     final Blue blue;
+    final Air air;
     static volatile String can = ""; // which ways this phone is allowed to use, for the Mac
     private volatile boolean queued;
     private PowerManager.WakeLock cpu;
@@ -146,16 +147,40 @@ final class Engine {
     private Engine(Context c) {
         ctx = c;
         prefs = c.getSharedPreferences("hop", Context.MODE_PRIVATE);
-        device = deviceName(c);
+        device = name = deviceName(c);
+        saver = new Saver(c, prefs);
+        server = new Server(this);
+        id = Mac.id(server.cert.fp);
         direct = new Direct(c, prefs, () -> {
             changed();
             near();
         });
-        blue = new Blue(c, this::tunnel, this::changed);
+        join = new Join(c);
+        blue = new Blue(c, id, () -> server.port, new Blue.Watcher() {
+            @Override public void open(Blue.Line l) {
+                pool.execute(() -> met(l));
+            }
+            @Override public void ended(Blue.Line l) {
+                lost(l);
+            }
+        }, this::changed);
+        air = new Air(c, blue, id, new Air.Watcher() {
+            @Override public void heard(Air.Seen s) {
+                met(s.who);
+                if (finding != null && !on && s.who.same(mac)) kick();
+            }
+            @Override public void gone(Air.Seen s) {
+                s.who.air = null;
+                for (Mac m : nearby) if (m.id.equals(s.who.id) && m.host.isEmpty()) leave(m);
+            }
+            @Override public Mac known(String start) {
+                return friend(start);
+            }
+        });
         String m = prefs.getString("mac", null);
         if (m != null) use(Mac.read(m));
         if (mac != null) remember(mac);
-        pool.execute(this::tidy);
+        pool.execute(saver::tidy);
         Thread t = new Thread(this::follow, "hop-link");
         t.setDaemon(true);
         t.start();
@@ -165,6 +190,9 @@ final class Engine {
         Thread d = new Thread(this::mind, "hop-direct");
         d.setDaemon(true);
         d.start();
+        Thread b = new Thread(this::better, "hop-better");
+        b.setDaemon(true);
+        b.start();
         try {
             Net.manager(c).registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), new ConnectivityManager.NetworkCallback() {
@@ -203,6 +231,7 @@ final class Engine {
     void auto(boolean v) {
         prefs.edit().putBoolean("auto", v).apply();
         if (v) pool.execute(this::acceptAll);
+        if (v) for (Row r : server.rows()) if (r.state.equals("offered")) server.allow(r.id);
         changed();
     }
 
@@ -216,15 +245,25 @@ final class Engine {
         refresh();
     }
 
+    String version() {
+        try {
+            return ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return "0";
+        }
+    }
+
     /** The Mac carries the matching phone app, so it can offer an update. */
     boolean updateReady() {
+        Mac m = mac;
+        if (m == null || m.phone) return false;
         try {
-            String[] a = macVersion.split("\\."), b = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName.split("\\.");
+            String[] a = macVersion.split("\\."), b = version().split("\\.");
             for (int i = 0; i < Math.max(a.length, b.length); i++) {
                 int x = i < a.length ? Integer.parseInt(a[i]) : 0, y = i < b.length ? Integer.parseInt(b[i]) : 0;
                 if (x != y) return x > y;
             }
-        } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException e) {
+        } catch (RuntimeException e) {
             // no version to compare
         }
         return false;
@@ -254,9 +293,34 @@ final class Engine {
         queued = true;
         main.post(() -> {
             queued = false;
+            mix();
             for (Watcher w : watchers) w.changed();
             HopService.update(this);
         });
+    }
+
+    /** One list, newest first, of what moves over the link and what other phones send here. */
+    private void mix() {
+        List<Row> in = server.rows();
+        if (in.isEmpty()) {
+            rows = theirs;
+            return;
+        }
+        List<Row> all = new ArrayList<>(theirs);
+        all.addAll(in);
+        all.sort((a, b) -> Long.compare(b.at, a.at));
+        rows = all;
+    }
+
+    /** What to call the other side in a sentence, and at the start of one. */
+    String them() {
+        Mac m = mac;
+        return m == null ? "your Mac" : m.called();
+    }
+
+    String Them() {
+        String s = them();
+        return s.equals("your Mac") ? "Your Mac" : s;
     }
 
     void say(String s) {
@@ -267,7 +331,7 @@ final class Engine {
     }
 
     boolean busy() {
-        return !ups.isEmpty() || !downs.isEmpty() || reading.get() > 0;
+        return !ups.isEmpty() || !downs.isEmpty() || reading.get() > 0 || server.busy();
     }
 
     private boolean wanted() {
@@ -300,7 +364,7 @@ final class Engine {
                 if (radio != null && radio.isHeld()) radio.release();
                 if (quick != null && quick.isHeld()) quick.release();
             }
-            HopService.want(ctx, b || mac != null && background());
+            HopService.want(ctx, b || background() && (mac != null || !server.guests().isEmpty()));
             changed();
         });
     }
@@ -356,8 +420,19 @@ final class Engine {
             } catch (Refused e) {
                 known(m.id, null);
                 if (mac == m) {
+                    String who = Them();
                     forget();
-                    say("Your Mac disconnected this phone. Connect again when you need it.");
+                    if (since(joinedAt) < 15) { // someone has just tapped it, so ask to be let in again
+                        Mac x = new Mac();
+                        x.id = m.id;
+                        x.name = m.name;
+                        x.fp = m.fp;
+                        x.phone = m.phone;
+                        x.host = m.at();
+                        x.port = m.gate();
+                        pair(x);
+                    }
+                    else say(who + " disconnected this phone. Connect again when you need it.");
                 }
             } catch (IOException | RuntimeException e) {
                 Log.i("Hop", "link: " + e);
@@ -365,7 +440,7 @@ final class Engine {
             if (on) {
                 pause = 500;
                 silent = 0;
-            } else if (tunnel > 0 && tunnel == m.tunnel && ++silent > 1) blue.hangUp(); // there, but nobody answers
+            } else if (tunnel > 0 && tunnel == m.tunnel && ++silent > 1) blue.hangUp(m.id); // there, but nobody answers
             link = null;
             // Files still going out prove that the Mac is there, even if this small side channel broke on a full link.
             if (switching && mac == m) continue;
@@ -382,10 +457,12 @@ final class Engine {
         }
     }
 
-    /** The Mac may have a new address, so look for the one with the same identity. */
+    /** The other side may have a new address, so look for the one with the same identity. */
     private boolean find(Mac m) {
         if (m.tunnel > 0 && !onDirect) return true;
+        if (m.phone && !join.host.isEmpty() && !join.leadsTo(m.host)) join.stop();
         CountDownLatch got = finding = new CountDownLatch(1);
+        if (m.phone && !way.equals("wifi")) pool.execute(() -> reach(m, got));
         Finder f = new Finder(ctx, x -> {
             if (switching && onDirect && !direct.leadsTo(x.host)) return; // a late answer from the network that it left
             if (x.id.equals(m.id) && x.fp.equals(m.fp) && mac == m) {
@@ -400,11 +477,32 @@ final class Engine {
         });
         f.start();
         try {
-            return got.await(4, TimeUnit.SECONDS);
+            return got.await(m.phone && air.of(m.id) != null ? 12 : 4, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             return false; // try again later
         } finally {
             f.stop();
+        }
+    }
+
+    /** Goes to a phone over Bluetooth, unless it turns up on a network first. */
+    private void reach(Mac m, CountDownLatch got) {
+        try {
+            if (!Net.local().isEmpty() && got.await(1500, TimeUnit.MILLISECONDS)) return;
+            Blue.Line l = blue.to(m.id);
+            Air.Seen s = air.of(m.id);
+            if (l == null && s != null && air.theirs(s) && got.await(4, TimeUnit.SECONDS)) return;
+            if (l == null && s != null) {
+                l = air.open(s);
+                blue.known(l, m.id, true); // the certificate proves it on the first request
+            }
+            if (l == null || mac != m || on || got.getCount() == 0) return;
+            m.tunnel = l.port;
+            got.countDown();
+        } catch (IOException | RuntimeException e) {
+            Log.i("Hop", "bluetooth: " + e);
+        } catch (InterruptedException e) {
+            // shutting down
         }
     }
 
@@ -450,27 +548,29 @@ final class Engine {
             m.name = name;
             prefs.edit().putString("mac", m.write()).apply();
         }
-        rows = rs;
+        theirs = rs;
+        mix();
         macVersion = o.optString("v");
+        macHome = o.optBoolean("home", true);
         if (!on) {
             on = true;
             synchronized (wake) {
                 wake.notifyAll();
             }
             near();
-            pool.execute(() -> tellDirect(false));
+            pool.execute(m != null && m.phone ? () -> introduce(m) : () -> tellDirect(false));
         }
         for (Row r : rs) {
             if (seen.add(r.id) && !first && !r.toMac()) {
-                if (r.text) HopService.tell(ctx, "Text from your Mac", r.label);
-                else if (r.state.equals("offered") && !auto()) HopService.tell(ctx, "Your Mac wants to send " + r.title(), "Open Hop to save it");
+                if (r.text) HopService.tell(ctx, "Text from " + them(), r.label);
+                else if (r.state.equals("offered") && !auto()) HopService.tell(ctx, Them() + " wants to send " + r.title(), "Open Hop to save it");
             }
         }
         first = false;
         band = o.optInt("band");
         String next = hope;
         hope = "";
-        way = next.isEmpty() ? o.optString("way", "wifi") : next;
+        way = next.isEmpty() ? o.optString("way", "auto") : next;
         if (!next.isEmpty() && !next.equals(o.optString("way"))) pool.execute(() -> tellWay(next));
         near();
         JSONObject wish = o.optJSONObject("direct");
@@ -478,20 +578,30 @@ final class Engine {
             lastWish = wish.optString("id");
             if (!wish.optBoolean("on")) endDirect();
             else if (direct.allowed()) goDirect();
-            else say("Your Mac wants a direct link. Tap Direct here once to allow it.");
+            else say("Your Mac wants a direct link. Open Settings here, How to connect, and tap Direct once to allow it.");
         }
         if (o.optBoolean("brief")) boost = true;
         if (auto()) acceptAll();
         changed();
     }
 
-    // ---------- the three ways: on the same Wi-Fi, a direct link, or Bluetooth ----------
+    // ---------- the ways: on the same Wi-Fi, a direct link, or Bluetooth ----------
 
-    volatile String way = "wifi"; // what was chosen last, on either side
+    /**
+     * Hop picks the way by itself with "auto". It starts with whatever connects first, which is Bluetooth when the two
+     * are on no network together, and moves to something faster as soon as there is anything to send. The others
+     * are for a person who wants one of them and nothing else.
+     */
+    volatile String way = "auto"; // what was chosen last, on either side
+    private volatile boolean macHome = true; // the Mac is on a Wi-Fi, which it only leaves when someone says so
     private volatile String hope = ""; // chosen here while there was no link, so the Mac has not heard of it
     volatile int band; // what the Mac's Wi-Fi is on, in GHz
 
-    /** Someone tapped one of the three. The Mac does its part as soon as there is any link to it. */
+    boolean macHome() {
+        return macHome;
+    }
+
+    /** Someone tapped one of the ways. The Mac does its part as soon as there is any link to it. */
     void choose(String w) {
         way = w;
         able(); // Android may have asked just now
@@ -501,7 +611,7 @@ final class Engine {
         }
         if (on) pool.execute(() -> tellWay(w));
         else {
-            hope = w.equals("wifi") ? "" : w;
+            hope = w.equals("wifi") || w.equals("auto") ? "" : w;
             if (w.equals("direct")) goDirect();
             awayAt = System.nanoTime();
             kick();
@@ -530,11 +640,24 @@ final class Engine {
         if (way.equals(w)) say("Your Mac did not answer. Try again.");
     }
 
-    /** Whether the Mac may find this phone over Bluetooth now, which is only while it could be of use. */
+    /** Decides who may find this phone now, and whether it looks for others. */
     private void tune() {
         Mac m = mac;
-        boolean b = blue.allowed(), use = visible > 0 || wanted();
-        blue.open(b && (use && (way.equals("blue") || way.equals("direct") && overBlue()) || m != null && !on && (visible > 0 || busy())), !on && !hope.isEmpty(), m == null ? "" : m.id);
+        boolean b = blue.allowed(), use = visible > 0 || wanted(), busy = busy(), seen = visible > 0 || busy;
+        boolean toMac = m == null || !m.phone, slow = way.equals("blue") || way.equals("auto") && !on || way.equals("direct") && (overBlue() || !on);
+        boolean look = b && (visible > 0 && !server.busy() && (ups.isEmpty() || !on) || !ups.isEmpty() && !on && !toMac);
+        server.open(seen || server.used() || background() && !server.guests().isEmpty() || !blue.lines.isEmpty());
+        // Announcing takes a little of the radio, so not in the middle of a transfer over Wi-Fi.
+        blue.open(b && use && (slow || visible > 0 && (!busy || overBlue())), toMac && !on && seen && !way.equals("wifi") && (!hope.isEmpty() || since(awayAt) > 2),
+                !seen, look, m == null || m.phone ? "" : m.id);
+        for (Blue.Line l : blue.lines) {
+            if (!l.phone) continue;
+            boolean mine = m != null && l.id.equals(m.id);
+            if (mine ? use && !via().equals("wifi") && !way.equals("wifi") : server.here(l.id)) l.used = System.nanoTime();
+            else if (since(l.used) > 20) l.close();
+        }
+        blue.rush(!on || overBlue());
+        air.look(look, !on);
         able();
     }
 
@@ -542,37 +665,73 @@ final class Engine {
         can = "wifi" + (direct.allowed() ? ",direct" : "") + (blue.allowed() && blue.radioOn() ? ",blue" : "");
     }
 
-    /** Bluetooth has brought a way to a Mac, or that way has ended. */
-    private void tunnel(int port) {
-        Mac m = mac;
-        if (port == 0) {
-            for (Mac x : nearby) if (x.host.startsWith("127.")) leave(x);
-            if (m == null || m.tunnel == 0) return;
-            m.tunnel = 0;
-            moved();
-            return;
-        }
-        pool.execute(() -> {
+    /** Bluetooth has opened a channel. Whoever is at the other side has to say so first. */
+    private void met(Blue.Line l) {
+        try {
+            Mac x;
             try {
-                Mac x = Finder.who(ctx, "127.0.0.1", port);
-                if (m == null) met(x);
-                else if (m != mac || !x.id.equals(m.id) || !x.fp.equals(m.fp)) blue.hangUp();
-                else if (!onDirect) {
-                    m.tunnel = port;
-                    CountDownLatch f = finding;
-                    if (f != null) f.countDown();
-                    moved();
-                }
-            } catch (IOException e) {
-                Log.i("Hop", "bluetooth: " + e);
-                blue.hangUp();
+                x = Finder.who(ctx, "127.0.0.1", l.port);
+            } catch (IOException e) { // Hop is just starting there
+                if (blue.gone(l)) return;
+                Thread.sleep(800);
+                x = Finder.who(ctx, "127.0.0.1", l.port);
             }
-        });
+            Mac m = mac;
+            if (!x.genuine()) throw new IOException("not who it says");
+            blue.known(l, x.id, x.phone);
+            if (x.same(m)) {
+                if (onDirect || m.phone && on) return; // there is a better way already
+                m.tunnel = l.port;
+                CountDownLatch f = finding;
+                if (f != null) f.countDown();
+                moved();
+            } else if (x.phone) {
+                Mac k = new Mac();
+                k.id = x.id;
+                k.name = x.name;
+                k.fp = x.fp;
+                k.phone = true;
+                strangers.put(x.id.substring(0, 8), k);
+            } else if (m == null || m.phone) met(x);
+            else l.close();
+        } catch (IOException e) {
+            Log.i("Hop", "bluetooth: " + e);
+            l.close();
+        } catch (InterruptedException e) {
+            l.close();
+        }
     }
 
-    /** How the Mac is connected now, or nothing. */
+    /** That channel has ended. */
+    private void lost(Blue.Line l) {
+        for (Mac x : nearby) if (x.host.startsWith("127.") && x.port == l.port) leave(x);
+        Mac m = mac;
+        if (m == null || m.tunnel != l.port) return;
+        m.tunnel = 0;
+        moved();
+    }
+
+    private final Map<String, Mac> strangers = new ConcurrentHashMap<>(); // phones that said who they are over Bluetooth
+
+    /** The phone whose id starts like this, when it is known from earlier or has introduced itself. */
+    private Mac friend(String start) {
+        JSONObject k = known();
+        for (Iterator<String> i = k.keys(); i.hasNext(); ) {
+            String x = i.next();
+            if (!x.startsWith(start)) continue;
+            Mac m = Mac.read(k.optString(x));
+            if (m == null || !m.phone) continue;
+            m.token = m.host = "";
+            return m;
+        }
+        return strangers.get(start);
+    }
+
+    /** How the two are connected now, or nothing. */
     String via() {
-        return !on ? "" : overBlue() ? "blue" : overDirect() ? "direct" : "wifi";
+        if (!on) return "";
+        if (switching && !last.isEmpty()) return last; // on its way from one to the other
+        return last = overBlue() ? "blue" : overDirect() ? "direct" : "wifi";
     }
 
     /** What this phone's Wi-Fi is on, in GHz. */
@@ -596,7 +755,8 @@ final class Engine {
 
     private final Object minder = new Object();
     private String lastWish = "";
-    private volatile boolean resting, asking, onDirect, switching, used;
+    private volatile String last = "";
+    private volatile boolean resting, asking, onDirect, switching, used, chosen;
     private boolean wasUp;
     private volatile boolean boost; // the Mac left its Wi-Fi for this, so end it soon after
     private volatile long awayAt = System.nanoTime(), usedAt;
@@ -627,16 +787,17 @@ final class Engine {
 
     boolean overDirect() {
         Mac m = mac;
-        return on && m != null && m.tunnel == 0 && direct.leadsTo(m.host);
+        return on && m != null && m.tunnel == 0 && (direct.leadsTo(m.host) || join.leadsTo(m.host));
     }
 
     void tellDirect(boolean go) {
         Mac m = mac;
         Net n = net;
-        if (m == null || n == null || !direct.allowed()) return;
+        if (m == null || n == null || m.phone || !direct.allowed()) return;
         able();
         try {
-            Net.Reply r = n.call("POST", "/api/direct", new JSONObject().put("name", direct.name).put("pass", direct.pass).put("go", go).put("log", direct.story()));
+            Net.Reply r = n.call("POST", "/api/direct", new JSONObject().put("name", direct.name).put("pass", direct.pass).put("go", go).put("auto", go && !chosen).put("log", direct.story()));
+            if (r.code == 409) endDirect(); // the Mac is on a Wi-Fi, which it only leaves when someone says so
             if (r.code != 204) return;
             prefs.edit().putString("directTold", m.id).apply();
             changed();
@@ -645,11 +806,17 @@ final class Engine {
         }
     }
 
-    /** Someone asked for it, on either side. */
+    /** Someone asked for it, on either side, or it is the fastest way there is and costs nobody anything. */
     void goDirect() {
+        goDirect(true);
+    }
+
+    private void goDirect(boolean chosen) {
+        this.chosen = chosen;
         wantDirect();
         boost = on;
         asking = true;
+        lent = false;
         direct.start();
     }
 
@@ -681,7 +848,7 @@ final class Engine {
     private void mind() {
         while (true) {
             try {
-                boolean idle = visible <= 0 && !busy() && direct.state == Direct.OFF && !onDirect;
+                boolean idle = visible <= 0 && !busy() && direct.state == Direct.OFF && !onDirect && join.host.isEmpty() && !server.used();
                 synchronized (minder) {
                     minder.wait(idle ? 3600_000 : 1000);
                 }
@@ -699,6 +866,11 @@ final class Engine {
     private void minding() {
         tune();
         if (on) awayAt = System.nanoTime();
+        guest();
+        if (lent) {
+            host();
+            return;
+        }
         if (on && direct.state == Direct.OFF) resting = false; // a shared network is back
         boolean j = direct.state == Direct.UP && direct.joined, up = direct.state == Direct.UP;
         if (wasUp && !up && on && !onDirect) pool.execute(() -> tellDirect(false)); // how it went, for the check on the Mac
@@ -724,14 +896,262 @@ final class Engine {
             // A Mac needs a while to find it, though, so someone who asked for it can put the phone down.
             if (since(usedAt) > (!j && !used && way.equals("direct") ? 120 : visible <= 0 && !busy() ? 25 : j && boost ? used ? 20 : 60 : j ? 180 : 600)) endDirect();
         } else if (direct.state == Direct.OFF && !resting && !on && !way.equals("blue") && directKnown() && (visible > 0 || !ups.isEmpty())
-                && direct.error.isEmpty() && since(awayAt) > 6) {
+                && direct.error.isEmpty() && since(awayAt) > (way.equals("auto") && blue.allowed() && blue.radioOn() ? 14 : 6)) { // Bluetooth is there sooner
             boost = false;
             direct.start();
         }
     }
 
+    // ---------- between two phones: the one that sends asks for a network, the other makes it ----------
+
+    static int PATIENCE = 60; // seconds that a network for two phones stays without anything to do
+    private boolean had; // the other phone has joined it
+    private volatile boolean lent; // this phone's network is there for another phone that sends here
+    private volatile long lentAt, joinAt, triedAt = System.nanoTime() - 600_000_000_000L, lookedAt = triedAt;
+    volatile String lack = "", need = ""; // what this phone, and the other one, would have to switch on or allow for full speed
+
+    private volatile boolean trying, myTurn; // on the way to the other phone's network; the other one could not, so this one tries
+
+    /** Another phone asks for a fast way here. It hears at once what there is, and asks again while that starts. */
+    JSONObject lend(JSONObject q) throws JSONException {
+        JSONObject o = new JSONObject().put("port", server.port);
+        if (q.optBoolean("failed")) { // it could not join, so let it make the network and join that
+            if (lent) {
+                lent = false;
+                direct.stop();
+            }
+            triedAt = System.nanoTime() - 36_000_000_000L;
+            myTurn = true;
+            return o;
+        }
+        if (trying) return o.put("why", "busy");
+        String mine = join.host.isEmpty() ? "" : Join.address();
+        if (!mine.isEmpty()) return o.put("up", true).put("at", mine); // the two are on one already
+        lack = !direct.possible() ? "none" : !direct.allowed() ? "allow" : !direct.radioOn() ? "wifi" : "";
+        changed();
+        if (!lack.isEmpty()) return o.put("why", lack);
+        if (direct.state == Direct.OFF) {
+            if (lent && !direct.error.isEmpty()) return o.put("why", "failed");
+            lent = true;
+            direct.start();
+        }
+        lentAt = System.nanoTime();
+        near();
+        return o.put("up", direct.state == Direct.UP).put("name", direct.name).put("pass", direct.pass);
+    }
+
+    /** Ends the network that was made for another phone when it is no longer of use. */
+    private void host() {
+        if (direct.state == Direct.UP) direct.look();
+        boolean there = direct.state == Direct.UP && direct.joined;
+        Mac m = mac;
+        if (had && !there && m != null && m.phone && m.tunnel == 0 && m.host.startsWith(Direct.PREFIX)) back(m);
+        had = there;
+        if (direct.joined && (server.busy() || moving())) lentAt = System.nanoTime();
+        if (direct.state == Direct.OFF && since(lentAt) > 3) lent = false;
+        else if (since(lentAt) > (direct.joined ? PATIENCE + 30 : PATIENCE)) {
+            lent = false;
+            direct.stop();
+        }
+    }
+
+    /** Leaves the other phone's network when nothing has moved for a while. Bluetooth is still there to go on with. */
+    private void guest() {
+        Mac m = mac;
+        if (join.host.isEmpty()) return;
+        boolean there = !Join.address().isEmpty(), here = m != null && m.tunnel == 0 && join.leadsTo(m.host);
+        if (moving()) joinAt = System.nanoTime();
+        if (there && here && since(joinAt) < (visible > 0 ? PATIENCE : 20)) return;
+        join.stop();
+        if (here) back(m);
+    }
+
+    /** The network for the two has ended, so go on over Bluetooth. */
+    private void back(Mac m) {
+        Blue.Line l = blue.to(m.id);
+        if (l != null) m.tunnel = l.port;
+        moved();
+    }
+
+    /** Looks for something faster while Bluetooth is all there is. What is on its way keeps moving meanwhile. */
+    private void better() {
+        while (true) {
+            Mac m = mac;
+            Net n = net;
+            boolean use = m != null && n != null && overBlue() && !switching && way.equals("auto") && (visible > 0 || busy());
+            try {
+                synchronized (minder) {
+                    minder.wait(use ? 1000 : visible > 0 || busy() ? 1500 : 3600_000);
+                }
+                if (!use || mac != m || !overBlue()) continue;
+                if (since(lookedAt) > 6 && !Net.local().isEmpty()) {
+                    lookedAt = System.nanoTime();
+                    if (sameNetwork(m)) continue;
+                }
+                if (!busy()) continue;
+                if (m.phone) {
+                    boolean first = !ups.isEmpty() && !(server.busy() && id.compareTo(m.id) > 0); // one at a time
+                    if (since(triedAt) > 40 && !lent && (first || myTurn)) toPhone(m, n);
+                } else if (!macHome && since(triedAt) > 60 && direct.allowed() && direct.radioOn()) {
+                    triedAt = System.nanoTime();
+                    goDirect(false); // the Mac is on no Wi-Fi that it would have to leave
+                }
+            } catch (InterruptedException e) {
+                return;
+            } catch (IOException | JSONException | RuntimeException e) {
+                Log.i("Hop", "faster: " + e);
+            }
+        }
+    }
+
+    private void go(Mac m, String host, int port) {
+        m.host = host;
+        m.port = port;
+        m.tunnel = 0;
+        prefs.edit().putString("mac", m.write()).apply();
+        moved();
+    }
+
+    private boolean sameNetwork(Mac m) throws InterruptedException {
+        CountDownLatch got = new CountDownLatch(1);
+        Finder f = new Finder(ctx, x -> {
+            if (!x.same(m) || mac != m || got.getCount() == 0 || !overBlue()) return;
+            got.countDown();
+            go(m, x.host, x.port);
+        });
+        f.start();
+        try {
+            return got.await(3, TimeUnit.SECONDS);
+        } finally {
+            f.stop();
+        }
+    }
+
+    private void toPhone(Mac m, Net n) throws IOException, JSONException, InterruptedException {
+        lack = !direct.possible() ? "none" : !direct.allowed() ? "allow" : !direct.radioOn() ? "wifi" : "";
+        triedAt = System.nanoTime();
+        myTurn = false;
+        if (!lack.isEmpty()) return;
+        trying = true;
+        try {
+            JSONObject o = n.call("POST", "/api/link", new JSONObject()).json();
+            for (int i = 0; i < 24 && !o.optBoolean("up") && o.optString("why").isEmpty(); i++) {
+                Thread.sleep(500);
+                o = n.call("POST", "/api/link", new JSONObject()).json();
+            }
+            need = o.optString("why");
+            changed();
+            if (need.equals("busy") || need.equals("wifi") || need.equals("allow")) return;
+            if (o.optBoolean("up") && join(m, o)) return;
+        } finally {
+            trying = false;
+        }
+        triedAt = System.nanoTime() + 50_000_000_000L;
+        if (mac == m && overBlue()) n.call("POST", "/api/link", new JSONObject().put("failed", true));
+    }
+
+    private boolean join(Mac m, JSONObject o) throws InterruptedException {
+        String[] at = {o.optString("at")};
+        if (at[0].isEmpty()) {
+            CountDownLatch done = new CountDownLatch(1);
+            join.start(o.optString("name"), o.optString("pass"), (h, why) -> {
+                at[0] = h == null ? "" : h;
+                done.countDown();
+            });
+            if (!done.await(40, TimeUnit.SECONDS) || at[0].isEmpty()) {
+                join.stop();
+                return false;
+            }
+        }
+        joinAt = System.nanoTime();
+        for (int i = 0; i < 6 && mac == m; i++) {
+            try {
+                if (!Finder.who(ctx, at[0], o.optInt("port")).same(m)) break;
+                go(m, at[0], o.optInt("port"));
+                return true;
+            } catch (IOException e) {
+                Thread.sleep(500);
+            }
+        }
+        join.stop();
+        return false;
+    }
+
+    /** The other phone now reaches this one over a real network. So look for it there, too. */
+    void nearer(String who) {
+        Mac m = mac;
+        if (m == null || !m.id.equals(who) || !overBlue()) return;
+        lookedAt = System.nanoTime() - 60_000_000_000L;
+        synchronized (minder) {
+            minder.notifyAll();
+        }
+    }
+
+    // ---------- other phones that send here ----------
+
+    /** Another phone asks to be let in. */
+    void asked(Server.Ask a) {
+        if (visible <= 0) HopService.tell(ctx, a.name + " wants to connect", "Open Hop to answer");
+        changed();
+    }
+
+    /** The other phone has told how to send to it as well, so neither has to ask again. */
+    void befriended(Mac m) {
+        Mac old = known(m.id);
+        if (old != null && !old.fp.equals(m.fp)) return;
+        if (m.host.startsWith("127.")) {
+            Blue.Line l = blue.to(m.id);
+            if (l != null) m.port = l.port;
+        }
+        remember(m);
+        if (mac == null && pairing == null && ups.isEmpty()) connect(m);
+        changed();
+    }
+
+    /** A phone that was let in earlier is here. With nobody else connected, show it. */
+    void visited(Server.Guest g) {
+        Mac m = known(g.id);
+        if (m != null && mac == null && pairing == null && ups.isEmpty() && visible > 0 && !g.id.equals(leftId)) connect(m);
+        near();
+        changed();
+    }
+
+    /** Tells the other phone once how to send to this one. */
+    private void introduce(Mac m) {
+        if (prefs.getStringSet("told", Collections.emptySet()).contains(m.id)) return;
+        try {
+            Net n = net;
+            if (n == null || n.mac != m) return;
+            Net.Reply r = n.call("POST", "/api/friend", new JSONObject().put("id", id).put("name", name).put("fp", server.cert.fp)
+                    .put("port", server.port).put("token", server.invite(m.id, m.name)));
+            if (r.code != 204) return;
+            Set<String> s = new HashSet<>(prefs.getStringSet("told", Collections.emptySet()));
+            s.add(m.id);
+            prefs.edit().putStringSet("told", s).apply();
+        } catch (IOException | JSONException e) {
+            Log.i("Hop", "friend: " + e);
+        }
+    }
+
+    void arriving(Row r) {
+        if (r.text) HopService.tell(ctx, "Text from " + r.from, r.label);
+        else if (r.state.equals("offered")) HopService.tell(ctx, r.from + " wants to send " + r.title(), "Open Hop to save it");
+        near();
+        refresh();
+    }
+
+    void arrived(Row r, String uri, int files) {
+        try {
+            saved(r.id, uri, files);
+        } catch (JSONException e) {
+            Log.w("Hop", e);
+        }
+        HopService.tell(ctx, r.title() + " saved", "From " + r.from + ", in Downloads, Hop");
+        refresh();
+    }
+
     private void acceptAll() {
-        for (Row r : rows)
+        for (Row r : theirs)
             if (!r.toMac() && !r.text && (r.state.equals("offered") || r.state.equals("paused"))) {
                 synchronized (tried) {
                     if (!tried.add(r.id)) continue;
@@ -740,7 +1160,7 @@ final class Engine {
             }
     }
 
-    // ---------- Macs nearby ----------
+    // ---------- devices nearby ----------
 
     volatile List<Mac> nearby = Collections.emptyList();
     private volatile Finder scan;
@@ -764,10 +1184,14 @@ final class Engine {
                 }
                 // Asking again keeps the list true, and lets the Mac show this phone as nearby.
                 for (Mac m : nearby) {
+                    if (m.host.isEmpty()) continue; // heard over Bluetooth, and Air tells when it is gone
                     try {
                         met(Finder.who(ctx, m.host, m.port));
                     } catch (IOException e) {
-                        if (++m.missed > 2) leave(m);
+                        if (++m.missed <= 2) continue;
+                        leave(m);
+                        Air.Seen a = m.air;
+                        if (a != null && a.who != null) met(a.who);
                     }
                 }
             }
@@ -775,7 +1199,15 @@ final class Engine {
     }
 
     private synchronized void met(Mac m) {
+        if (m == null || m.id.equals(id) || !m.genuine() || scan == null) return;
         List<Mac> l = new ArrayList<>(nearby);
+        for (Mac x : l) if (x.id.equals(m.id)) {
+            if (m.air == null) m.air = x.air;
+            if (m.host.isEmpty() || m.host.startsWith("127.") && !x.host.startsWith("127.") && !x.host.isEmpty()) {
+                x.air = m.air;
+                return; // a network is better than Bluetooth
+            }
+        }
         l.removeIf(x -> x.id.equals(m.id));
         l.add(m);
         l.sort((a, b) -> (a.name + a.id).compareTo(b.name + b.id));
@@ -793,7 +1225,32 @@ final class Engine {
 
     // ---------- pairing ----------
 
+    private static final int NOWHERE = 9; // no address yet, so that looking for it starts at once
+    private Runnable after;
+
+    /** Connects and then does something, such as sending what was picked before there was anybody to send it to. */
+    void pair(Mac m, Runnable then) {
+        pair(m);
+        Mac now = mac;
+        if (now != null && now.id.equals(m.id)) then.run();
+        else if (pairing != null) after = then;
+    }
+
+    /** Connects to a device that someone tapped. One that was let in earlier needs no more than that. */
     void pair(Mac m) {
+        if (!ups.isEmpty() && mac != null || !downs.isEmpty()) {
+            say("Something is still on its way to " + them() + ". Cancel it or wait until it is done.");
+            return;
+        }
+        Mac k = m.fp.isEmpty() ? null : known(m.id);
+        if (k != null && k.fp.equals(m.fp)) {
+            k.host = m.host.isEmpty() ? "127.0.0.1" : m.host;
+            k.port = m.host.isEmpty() ? NOWHERE : m.port;
+            k.air = m.air;
+            hangUp();
+            connect(k);
+            return;
+        }
         Pairing old = pairing;
         if (old != null) old.stopped = true;
         Pairing p = new Pairing(m);
@@ -804,7 +1261,8 @@ final class Engine {
                 pair(p);
             } catch (IOException | JSONException | RuntimeException e) {
                 Log.i("Hop", "pair: " + e);
-                if (p.error.isEmpty()) p.error = "Your Mac stopped answering. Check that both are on the same Wi-Fi and try again.";
+                if (p.error.isEmpty()) p.error = p.mac.phone ? p.mac.name + " stopped answering. Keep the two close, with Hop open on both, and try again."
+                        : "Your Mac stopped answering. Check that both are on the same Wi-Fi and try again.";
             }
             changed();
         });
@@ -835,14 +1293,24 @@ final class Engine {
     private void pair(Pairing p) throws IOException, JSONException {
         Mac m;
         try {
-            m = Finder.who(ctx, p.mac.host, p.mac.port);
+            if (p.mac.host.isEmpty()) { // it is only in reach over Bluetooth
+                Air.Seen a = p.mac.air;
+                if (a == null) throw new IOException("gone");
+                Blue.Line l = air.open(a);
+                m = Finder.who(ctx, "127.0.0.1", l.port);
+                blue.known(l, m.id, m.phone);
+            } else m = Finder.who(ctx, p.mac.host, p.mac.port);
         } catch (IOException e) {
-            p.error = "No answer from " + p.mac.address() + ". Check that Hop is open on your Mac and both are on the same Wi-Fi.";
+            p.error = p.mac.phone ? "No answer from " + p.mac.name + ". Keep the two close, with Hop open on both."
+                    : "No answer from " + p.mac.address() + ". Check that Hop is open on your Mac and both are on the same Wi-Fi.";
             return;
         }
+        if (!m.genuine() || p.mac.phone && !m.id.equals(p.mac.id)) throw new IOException("not who it says");
+        m.air = p.mac.air;
         p.mac.name = m.name;
+        p.mac.phone = m.phone;
         Mac old = known(m.id);
-        if (old != null && old.fp.equals(m.fp)) { // approved before, and provably the same Mac
+        if (old != null && old.fp.equals(m.fp)) { // approved before, and provably the same device
             m.token = old.token;
             int code = new Net(ctx, m).call("POST", "/api/beat", null).code;
             if (code == 204) {
@@ -850,12 +1318,12 @@ final class Engine {
                 return;
             }
             m.token = "";
-            if (code == 403) known(m.id, null); // someone chose Disconnect on the Mac
+            if (code == 403) known(m.id, null); // someone chose Disconnect there
         }
         Net n = new Net(ctx, m); // from here on only the certificate that was just shown is accepted
         byte[] nonce = new byte[16];
         new SecureRandom().nextBytes(nonce);
-        Net.Reply r = n.call("POST", "/api/hello", new JSONObject().put("name", device).put("commit", Net.hex(Net.sha256(nonce))));
+        Net.Reply r = n.call("POST", "/api/hello", new JSONObject().put("name", device).put("id", id).put("commit", Net.hex(Net.sha256(nonce))));
         if (r.code != 200) {
             p.error = r.text;
             return;
@@ -876,7 +1344,7 @@ final class Engine {
                 if (r.code != 200) break;
                 String s = r.json().optString("state");
                 if (s.equals("declined")) {
-                    p.error = "The request was declined on your Mac.";
+                    p.error = m.phone ? m.name + " declined." : "The request was declined on your Mac.";
                     return;
                 }
                 if (s.equals("allowed")) {
@@ -900,23 +1368,39 @@ final class Engine {
         connect(m);
     }
 
+    private volatile long joinedAt;
+    private volatile String leftId = ""; // someone left this phone on purpose
+
     private void connect(Mac m) {
         m.invite = false;
-        if (m.host.startsWith("127.")) { // they met over Bluetooth
+        joinedAt = System.nanoTime();
+        leftId = "";
+        need = "";
+        if (mac != null) {
+            on = false;
+            endDirect();
+            join.stop();
+        }
+        if (m.phone) way = "auto";
+        triedAt = System.nanoTime() - 600_000_000_000L;
+        if (m.host.startsWith("127.") && m.port != NOWHERE) { // they met over Bluetooth
             m.tunnel = m.port;
             m.port = Finder.PORT;
         }
         remember(m);
         prefs.edit().putString("mac", m.write()).apply();
         first = true;
-        rows = Collections.emptyList();
+        theirs = Collections.emptyList();
         use(m);
         pairing = null;
         kick();
         refresh();
+        Runnable then = after;
+        after = null;
+        if (then != null) main.post(then);
     }
 
-    // Macs that approved this phone. They stay here after Disconnect, so connecting again takes one tap.
+    // Devices that approved this phone. They stay here after Disconnect, so connecting again takes one tap.
 
     private JSONObject known() {
         try {
@@ -939,6 +1423,30 @@ final class Engine {
         }
     }
 
+    List<Mac> friends() {
+        List<Mac> out = new ArrayList<>();
+        JSONObject k = known();
+        for (Iterator<String> i = k.keys(); i.hasNext(); ) {
+            Mac m = Mac.read(k.optString(i.next()));
+            if (m != null) out.add(m);
+        }
+        out.sort((a, b) -> (a.name + a.id).compareTo(b.name + b.id));
+        return out;
+    }
+
+    /** From here on that device has to ask again, and so does this phone there. */
+    void drop(Mac m) {
+        Mac now = mac;
+        if (now != null && now.id.equals(m.id)) forget();
+        known(m.id, null);
+        server.forget(m.id);
+        strangers.remove(m.id.substring(0, Math.min(8, m.id.length())));
+        Set<String> s = new HashSet<>(prefs.getStringSet("told", Collections.emptySet()));
+        s.remove(m.id);
+        prefs.edit().putStringSet("told", s).apply();
+        changed();
+    }
+
     private void remember(Mac m) {
         known(m.id, m.write());
     }
@@ -953,14 +1461,19 @@ final class Engine {
         Pairing p = pairing;
         if (p != null) p.stopped = true;
         pairing = null;
+        after = null;
         changed();
     }
 
     void forget() {
+        Mac m = mac;
+        if (m != null) leftId = m.id;
         use(null);
         on = false;
         endDirect();
-        rows = Collections.emptyList();
+        join.stop();
+        theirs = Collections.emptyList();
+        mix();
         prefs.edit().remove("mac").apply();
         for (Up u : ups) u.stop = true;
         for (Object d : downs.values()) ((Down) d).stop = true;
@@ -969,7 +1482,7 @@ final class Engine {
         refresh();
     }
 
-    // ---------- phone to Mac ----------
+    // ---------- sending ----------
 
     void sendUris(List<Uri> uris) {
         reading.incrementAndGet();
@@ -1047,8 +1560,14 @@ final class Engine {
             JSONObject j;
             try {
                 Net.Reply r = n.call("POST", "/api/up", body);
+                if (u.asking = r.code == 202) { // the other person has to agree first
+                    body.put("id", u.id = r.json().getString("id"));
+                    changed();
+                    Thread.sleep(700);
+                    continue;
+                }
                 if (r.code != 200) {
-                    u.error = r.text.isEmpty() ? "Your Mac could not take these files." : r.text;
+                    u.error = r.text.isEmpty() ? Them() + " could not take these files." : r.text;
                     return;
                 }
                 j = r.json();
@@ -1063,7 +1582,7 @@ final class Engine {
             Thread.sleep(600);
             for (Row r : rows) if (r.id.equals(u.id) && !r.live()) return;
             if (++again > 3) {
-                u.error = "Your Mac stopped the transfer of " + u.title() + ".";
+                u.error = Them() + " stopped the transfer of " + u.title() + ".";
                 return;
             }
         }
@@ -1286,10 +1805,10 @@ final class Engine {
                 return;
             }
             double v = sent.get() * 1e9 / (System.nanoTime() - start);
-            String s = v < 1 ? "Your Mac did not answer. Open Hop on it and try again."
-                    : (overBlue() ? "Bluetooth" : overDirect() ? "The direct link" : "This Wi-Fi") + " carries about " + Ui.size((long) v) + " per second between your phone and Mac. "
-                    + (overBlue() ? "Wi-Fi and Direct are much faster." : v < 3e6 ? "That is slow. Try Direct, it is often much faster."
-                    : v < 15e6 ? "That is fine for photos and documents. For big videos, try Direct." : "That is fast enough for big videos.");
+            String s = v < 1 ? Them() + " did not answer. Open Hop on it and try again."
+                    : (overBlue() ? "Bluetooth" : overDirect() ? "The direct link" : "This Wi-Fi") + " carries about " + Ui.size((long) v) + " per second between this phone and " + them() + ". "
+                    + (overBlue() ? "Wi-Fi is much faster." : v < 3e6 ? "That is slow. Use a 5 GHz Wi-Fi on both."
+                    : v < 15e6 ? "That is fine for photos and documents. For big videos, use a 5 GHz Wi-Fi on both." : "That is fast enough for big videos.");
             main.post(() -> g.got(s));
         });
     }
@@ -1327,6 +1846,7 @@ final class Engine {
     }
 
     void cancel(String id) {
+        if (server.cancel(id)) return;
         for (Up u : ups) if (u.id.equals(id)) u.stop = true;
         Down d = (Down) downs.get(id);
         if (d != null) d.stop = true;
@@ -1335,7 +1855,7 @@ final class Engine {
                 Net n = net;
                 if (n != null) n.call("POST", "/api/cancel/" + id, null);
             } catch (IOException e) {
-                say("Your Mac did not answer.");
+                say(Them() + " did not answer.");
             }
         });
     }
@@ -1348,13 +1868,13 @@ final class Engine {
                 for (int i = 0; i < 100 && !on; i++) Thread.sleep(100);
                 Net n = net;
                 if (n == null || !on) {
-                    say("Your Mac is out of reach. The text was not sent.");
+                    say(Them() + " is out of reach. The text was not sent.");
                     return;
                 }
                 Net.Reply r = n.call("POST", "/api/text", new JSONObject().put("text", s));
-                say(r.code == 204 ? "Text sent to your Mac" : r.text);
+                say(r.code == 204 ? "Text sent to " + them() : r.text);
             } catch (IOException | JSONException e) {
-                say("Your Mac did not answer. The text was not sent.");
+                say(Them() + " did not answer. The text was not sent.");
             } catch (InterruptedException ignored) {
                 // shutting down
             }
@@ -1366,12 +1886,17 @@ final class Engine {
     }
 
     void text(String id, Got<String> g) {
+        String here = server.text(id);
+        if (!here.isEmpty()) {
+            g.got(here);
+            return;
+        }
         pool.execute(() -> {
             try {
                 Net.Reply r = net.call("GET", "/api/text/" + id, null);
                 if (r.code == 200) main.post(() -> g.got(r.text));
             } catch (IOException | RuntimeException e) {
-                say("Your Mac did not answer.");
+                say(Them() + " did not answer.");
             }
         });
     }
@@ -1389,9 +1914,13 @@ final class Engine {
         });
     }
 
-    // ---------- Mac to phone ----------
+    // ---------- what the Mac sends ----------
 
     void accept(Row r) {
+        if (r.here) {
+            server.allow(r.id);
+            return;
+        }
         Down d = new Down();
         if (((ConcurrentHashMap<String, Object>) downs).putIfAbsent(r.id, d) != null) return;
         refresh();
@@ -1419,10 +1948,10 @@ final class Engine {
         for (int i = 0; j == null && !d.stop; i++) {
             try {
                 Net.Reply p = net.call("GET", "/api/batch/" + r.id, null);
-                if (p.code != 200) return r.title() + " is no longer offered. Send it again from your Mac.";
+                if (p.code != 200) return r.title() + " is no longer offered. Send it again.";
                 j = p.json();
             } catch (IOException e) {
-                if (i > 5) return "Your Mac did not answer.";
+                if (i > 5) return Them() + " did not answer.";
                 Thread.sleep(1000);
             }
         }
@@ -1459,7 +1988,7 @@ final class Engine {
         });
         all.await();
         if (d.stop) return "";
-        if (lost.get() > 0) return !trouble[0].isEmpty() ? trouble[0] : r.title() + " did not arrive completely. Send it again from your Mac.";
+        if (lost.get() > 0) return !trouble[0].isEmpty() ? trouble[0] : r.title() + " did not arrive completely. Send it again.";
         String firstUri = null;
         int n = 0;
         for (String x : uris) {
@@ -1467,16 +1996,19 @@ final class Engine {
             if (firstUri == null) firstUri = x;
             n++;
         }
-        if (firstUri != null) {
-            JSONObject s = saved();
-            s.put(r.id, new JSONObject().put("uri", firstUri).put("n", r.zip ? 2 : n));
-            for (Iterator<String> it = s.keys(); s.length() > 80 && it.hasNext(); ) {
-                it.next();
-                it.remove();
-            }
-            prefs.edit().putString("saved", s.toString()).apply();
-        }
+        if (firstUri != null) saved(r.id, firstUri, r.zip ? 2 : n);
         return "";
+    }
+
+    /** Remembers where a transfer was saved, for Open. */
+    private synchronized void saved(String id, String uri, int files) throws JSONException {
+        JSONObject s = saved();
+        s.put(id, new JSONObject().put("uri", uri).put("n", files));
+        for (Iterator<String> it = s.keys(); s.length() > 80 && it.hasNext(); ) {
+            it.next();
+            it.remove();
+        }
+        prefs.edit().putString("saved", s.toString()).apply();
     }
 
     static String clean(String n) {
@@ -1495,19 +2027,11 @@ final class Engine {
     private static final long PIECE = 8 << 20;
 
     private Uri pull(String batch, String file, String name, String dir, long size, Down d, int wide) throws IOException, InterruptedException {
-        ContentResolver cr = ctx.getContentResolver();
-        ContentValues v = new ContentValues();
-        v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-        v.put(MediaStore.MediaColumns.MIME_TYPE, Item.mime(name));
-        v.put(MediaStore.MediaColumns.RELATIVE_PATH, dir);
-        v.put(MediaStore.MediaColumns.IS_PENDING, 1);
-        Uri u = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
-        if (u == null) throw new IOException("the phone refused a new file");
-        note(u, true);
+        Saver.Out out = saver.create(name, dir, size);
         boolean ok = false;
-        try (ParcelFileDescriptor p = cr.openFileDescriptor(u, "rw"); FileOutputStream out = new FileOutputStream(p.getFileDescriptor())) {
+        try {
             String path = "/get/" + batch + "/" + file;
-            if (size <= 2 * PIECE) ok = fetch(path, out.getChannel(), 0, size, size, d);
+            if (size <= 2 * PIECE) ok = fetch(path, out.to, 0, size, size, d);
             else {
                 // A big file comes in pieces on several connections, so that one lost packet does not slow all of it down.
                 AtomicInteger next = new AtomicInteger(), lost = new AtomicInteger();
@@ -1525,7 +2049,7 @@ final class Engine {
                                 }
                                 long i = next.getAndIncrement();
                                 if (i >= n) break;
-                                if (!fetch(path, out.getChannel(), i * PIECE, Math.min(size, (i + 1) * PIECE), size, d)) lost.incrementAndGet();
+                                if (!fetch(path, out.to, i * PIECE, Math.min(size, (i + 1) * PIECE), size, d)) lost.incrementAndGet();
                             }
                         } catch (InterruptedException e) {
                             lost.incrementAndGet();
@@ -1542,15 +2066,11 @@ final class Engine {
                 ok = !d.stop && lost.get() == 0;
             }
         } finally {
-            if (!ok) cr.delete(u, null, null);
+            if (!ok) out.drop();
         }
-        if (ok) {
-            v = new ContentValues();
-            v.put(MediaStore.MediaColumns.IS_PENDING, 0);
-            cr.update(u, v, null, null);
-        }
-        note(u, false);
-        return ok ? u : null;
+        if (!ok) return null;
+        out.finish();
+        return out.uri;
     }
 
     /** Gets part of a file, and goes on where it stopped after a break. False when the Mac no longer offers it. */
@@ -1590,29 +2110,6 @@ final class Engine {
             Thread.sleep(700);
         }
         return false;
-    }
-
-    /** Remembers half-saved files, so they can be removed if Android ends Hop in the middle of one. */
-    private void note(Uri u, boolean add) {
-        synchronized (tried) {
-            Set<String> s = new HashSet<>(prefs.getStringSet("half", Collections.emptySet()));
-            if (add) s.add(u.toString());
-            else s.remove(u.toString());
-            prefs.edit().putStringSet("half", s).apply();
-        }
-    }
-
-    private void tidy() {
-        for (String s : new ArrayList<>(prefs.getStringSet("half", Collections.emptySet()))) {
-            try {
-                ctx.getContentResolver().delete(Uri.parse(s), null, null);
-            } catch (RuntimeException ignored) {
-                // already gone
-            }
-            note(Uri.parse(s), false);
-        }
-        File[] old = new File(ctx.getCacheDir(), "send").listFiles();
-        if (old != null) for (File f : old) if (System.currentTimeMillis() - f.lastModified() > 86400_000L) f.delete();
     }
 
     private JSONObject saved() {
