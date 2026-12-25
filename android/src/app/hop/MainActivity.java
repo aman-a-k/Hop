@@ -991,7 +991,7 @@ public final class MainActivity extends Activity implements Engine.Watcher {
             if (known.contains(u.id)) continue;
             String k = "up" + System.identityHashCode(u);
             keep.add(k);
-            row(k, at++).show(true, out(), u.title(), Ui.size(u.size) + (u.asking ? ", waiting for a yes" : eng.on ? ", getting ready" : ", waiting for " + eng.them()), true, 0, "Cancel", () -> eng.cancel(u));
+            row(k, at++).show(true, out(), u.title(), Ui.size(u.size) + (u.asking ? ", waiting for " + eng.them() + " to accept" : eng.on ? ", getting ready" : ", waiting for " + eng.them()), true, 0, "Cancel", () -> eng.cancel(u));
         }
         for (Row r : rs) {
             if (cards.containsKey(r.id)) continue;
@@ -1023,7 +1023,7 @@ public final class MainActivity extends Activity implements Engine.Watcher {
                 };
             }
             v.show(r.toMac(), r.text ? R.drawable.ic_text : r.zip ? R.drawable.ic_folder : r.toMac() ? out() : R.drawable.ic_phone,
-                    r.title(), words(r), r.live() && !r.text, r.size > 0 ? (double) r.moved / r.size : 0, act, run);
+                    r.title(), words(r), r.live() && !r.text && !(r.toMac() && r.state.equals("offered")), r.size > 0 ? (double) r.moved / r.size : 0, act, run);
             // A long press copies a link instead of opening it.
             v.setOnLongClickListener(r.link.isEmpty() ? null : x -> {
                 eng.text(r.id, this::copy);
@@ -1062,7 +1062,7 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         if (r.live() && !eng.on && !r.here) return "At " + Ui.size(r.moved) + " of " + Ui.size(r.size) + ". Continues when " + eng.them() + " is back.";
         switch (r.state) {
             case "offered":
-                return Ui.size(r.size);
+                return r.toMac() ? Ui.size(r.size) + ", waiting for " + eng.them() + " to accept" : Ui.size(r.size);
             case "moving":
                 String l = r.speed > 1000 ? Ui.left((r.size - r.moved) / r.speed) : "";
                 return Ui.size(r.moved) + " of " + Ui.size(r.size) + (l.isEmpty() ? "" : ", " + l);
