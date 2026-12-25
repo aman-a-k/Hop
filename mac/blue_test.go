@@ -132,7 +132,7 @@ func TestWays(t *testing.T) {
 			t.Fatalf("%s %s instead of %s %s", w, m, way, mode)
 		}
 	}
-	expect("wifi", "off")
+	expect("auto", "off")
 	post(true, phone, "/api/way", `{"way":"blue"}`)
 	expect("blue", "on")
 	post(false, mac, "/api/blue", `{"state":"up"}`)
@@ -189,7 +189,7 @@ func TestWays(t *testing.T) {
 	expect("direct", "off")
 	os.Remove(dir + "/there")
 	os.Remove(dir + "/joined")
-	wait(t, "left", h, func() bool { return !h.direct.joined && h.way == "wifi" })
+	wait(t, "left", h, func() bool { return !h.direct.joined && h.way == "auto" })
 
 	// Someone changes their mind while this Mac is still looking.
 	post(false, mac, "/api/way", `{"way":"direct"}`)
@@ -199,6 +199,59 @@ func TestWays(t *testing.T) {
 	if h.direct.err != "" || h.direct.joined {
 		t.Fatal("trouble after a change of mind: ", h.direct.err)
 	}
+}
+
+// TestAuto covers what Hop does when nobody has chosen a way.
+func TestAuto(t *testing.T) {
+	h, post := directHub(t)
+	fakeWifi(t, h)
+	phone, mac := "hop_phone="+h.cfg.Token, "hop_mac="+h.cfg.Admin
+	mode := func(want string) {
+		t.Helper()
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if m := h.blueMode(); m != want || h.way != "auto" {
+			t.Fatalf("%s %s instead of auto %s", h.way, m, want)
+		}
+	}
+	mode("off") // not before someone has let Hop use Bluetooth
+	if c := post(false, mac, "/api/set/blue", ""); c != 204 {
+		t.Fatal(c)
+	}
+	mode("listen")
+	post(false, mac, "/api/blue", `{"state":"join","asked":true}`) // Hop was opened on the phone
+	mode("on")
+
+	// The phone went away again, so the next time it has to ask.
+	h.mu.Lock()
+	h.blue.since, h.phoneAt = time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)
+	h.restBlue()
+	h.mu.Unlock()
+	mode("listen")
+
+	// Files that wait here are a reason to go to the phone.
+	h.mu.Lock()
+	h.batches = append(h.batches, &Batch{ID: "x", Dir: "phone", State: "offered", stop: func() {}, Files: []*File{{ID: "y"}}})
+	h.mu.Unlock()
+	mode("on")
+
+	// A Mac on a Wi-Fi stays there unless a person says otherwise.
+	auto := strings.TrimSuffix(hello, "}") + `,"go":true,"auto":true}`
+	h.direct.onWifi = func(string) bool { return true }
+	if c := post(true, phone, "/api/direct", auto); c != 409 {
+		t.Fatal("left its Wi-Fi by itself: ", c)
+	}
+	h.mu.Lock()
+	joining := h.direct.joining
+	h.mu.Unlock()
+	if joining {
+		t.Fatal("left its Wi-Fi by itself")
+	}
+	h.direct.onWifi = func(string) bool { return false }
+	if c := post(true, phone, "/api/direct", auto); c != 204 {
+		t.Fatal(c)
+	}
+	wait(t, "looking", h, func() bool { return h.direct.joining })
 }
 
 // TestBlueWindow plays the part of Hop's window for the tests of the phone app. A plain connection to HOP_BLUE stands in
@@ -215,7 +268,7 @@ func TestBlueWindow(t *testing.T) {
 		}
 		return c
 	}
-	blueHelper(cfg, func(ctx context.Context, id string, listen *atomic.Bool, tell func(blueNews)) (io.ReadWriteCloser, error) {
+	blueHelper(cfg, func(ctx context.Context, _ blueJob, listen *atomic.Bool, tell func(blueNews)) (io.ReadWriteCloser, error) {
 		tell(blueNews{State: "look"})
 		for ctx.Err() == nil {
 			time.Sleep(200 * time.Millisecond)

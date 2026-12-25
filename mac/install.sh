@@ -3,7 +3,7 @@
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 app=/Applications/Hop.app
-[ -d "$here/Hop.app" ] || { echo "Hop.app is not next to this script. Unzip Hop-2.4.zip again."; exit 1; }
+[ -d "$here/Hop.app" ] || { echo "Hop.app is not next to this script. Unzip Hop-3.0.zip again."; exit 1; }
 [ -w /Applications ] || { app="$HOME/Applications/Hop.app"; mkdir -p "$HOME/Applications"; }
 pkill -x Hop 2>/dev/null && sleep 2 || true
 rm -rf "$app"

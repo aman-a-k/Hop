@@ -74,11 +74,12 @@ func (h *Hub) directState() map[string]any {
 	return s
 }
 
-// directHello is the phone telling how to join it. With "go" its network is up and this Mac should join now.
+// directHello is the phone telling how to join it. With "go" its network is up and this Mac should join now. With "auto"
+// it was Hop's own idea and not a person's.
 func (h *Hub) directHello(w http.ResponseWriter, r *http.Request) {
 	var q struct {
 		Name, Pass, Log string
-		Go              bool
+		Go, Auto        bool
 	}
 	if !readJSON(w, r, &q) {
 		return
@@ -99,6 +100,10 @@ func (h *Hub) directHello(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), 500)
+		return
+	}
+	if q.Go && q.Auto && h.direct.onWifi(h.wifiPort()) { // nobody has clicked, so stay
+		http.Error(w, "This Mac is on a Wi-Fi.", http.StatusConflict)
 		return
 	}
 	if q.Go {

@@ -120,11 +120,8 @@ public final class MainActivity extends Activity implements Engine.Watcher {
                 }
                 us.removeIf(java.util.Objects::isNull);
                 CharSequence t = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
-                if (!us.isEmpty()) {
-                    eng.sendUris(us);
-                    if (eng.mac == null) say("Connect to your Mac and these files will be sent.");
-                } else if (t != null && eng.mac != null) eng.sendText(t.toString());
-                else if (t != null) say("Connect to your Mac first, then share the text again.");
+                if (!us.isEmpty()) to(us.size() == 1 ? "Send this to" : "Send " + us.size() + " files to", () -> eng.sendUris(us));
+                else if (t != null) to("Send this to", () -> eng.sendText(t.toString()));
                 break;
             case Intent.ACTION_VIEW:
                 Uri d = i.getData();
@@ -165,8 +162,8 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         if (eng.busy()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         Engine.Pairing p = eng.pairing;
-        String want = eng.mac != null ? "home" : p != null ? "pair" : "find";
-        eng.scan(eng.mac == null && p == null && resumed);
+        String want = welcome() ? "welcome" : p != null ? "pair" : eng.mac != null ? "home" : "find";
+        eng.scan(resumed && p == null && !want.equals("welcome") && (eng.mac == null || !eng.busy()));
         if (!want.equals(screen)) {
             boolean fresh = screen.equals("pair") && want.equals("home");
             screen = want;
@@ -174,12 +171,15 @@ public final class MainActivity extends Activity implements Engine.Watcher {
             scroll.scrollTo(0, 0);
             if (want.equals("home")) buildHome();
             else if (want.equals("pair")) buildPair();
+            else if (want.equals("welcome")) buildWelcome();
             else buildFind();
             if (fresh) askNotifications();
         }
+        knock();
+        if (target != null) target.run();
         if (want.equals("home")) home();
         else if (want.equals("pair")) pair(p);
-        else find();
+        else if (want.equals("find")) find();
     }
 
     private boolean resumed;
@@ -203,6 +203,150 @@ public final class MainActivity extends Activity implements Engine.Watcher {
     private void askNotifications() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 5);
+    }
+
+    // ---------- the first start: everything Android has to be asked for, once ----------
+
+    private static String[] needs() {
+        List<String> l = new ArrayList<>(java.util.Arrays.asList(Blue.permissions()));
+        if (Build.VERSION.SDK_INT < 33) l.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        l.add(Direct.permission());
+        if (Build.VERSION.SDK_INT >= 33) l.add(Manifest.permission.POST_NOTIFICATIONS);
+        return l.toArray(new String[0]);
+    }
+
+    private boolean welcome() {
+        return eng.mac == null && !eng.prefs.getBoolean("welcomed", false) && !(eng.blue.allowed() && eng.direct.allowed());
+    }
+
+    private void buildWelcome() {
+        title("Hop", null);
+        LinearLayout top = ui.column();
+        top.setGravity(Gravity.CENTER_HORIZONTAL);
+        Orb o = new Orb(ui).phone(true);
+        o.show(false, -1, true);
+        top.addView(o, new LinearLayout.LayoutParams(ui.dp(156), ui.dp(156)));
+        orb = o;
+        pop(o);
+        page.addView(top, ui.wide(18));
+        TextView t = ui.text("Send to anything nearby", 26, ui.ink, true);
+        t.setGravity(Gravity.CENTER);
+        page.addView(t, ui.wide(14));
+        TextView w = ui.text("To your Mac or another phone, with or without Wi-Fi. Android asks you once, and never again after that.", 15, ui.soft, false);
+        w.setGravity(Gravity.CENTER);
+        page.addView(w, inset(6));
+        LinearLayout g = ui.group(ui.sheet, 62);
+        g.addView(fact(ui.badge(R.drawable.ic_bluetooth, 0xFF5CB4FF, 0xFF0A6CFF, 32), Build.VERSION.SDK_INT >= 31 ? "Nearby devices" : "Location",
+                Build.VERSION.SDK_INT >= 31 ? "To find them, and to connect without a shared Wi-Fi" : "Android files finding devices nearby under this. Hop never looks up where you are."));
+        g.addView(fact(ui.badge(R.drawable.ic_check, 0xFF5FD9C2, 0xFF12A08C, 32), "Notifications", "To tell you when something arrives"));
+        page.addView(g, ui.wide(30));
+        page.addView(ui.button("Continue", true, () -> requestPermissions(needs(), 8)), ui.wide(26));
+        me = ui.quiet("Not now", ui.link, this::welcomed);
+        page.addView(me, ui.wide(6));
+        light.show(true, true, false, true);
+    }
+
+    private void welcomed() {
+        eng.prefs.edit().putBoolean("welcomed", true).apply();
+        changed();
+    }
+
+    private LinearLayout fact(View icon, String title, String sub) {
+        LinearLayout l = entry(icon, title, sub, () -> {});
+        l.setClickable(false);
+        l.setFocusable(false);
+        l.setBackground(null);
+        return l;
+    }
+
+    // ---------- another phone at the door ----------
+
+    private Dialog door;
+    private Server.Ask knocking;
+
+    /** Asks whether to let another phone in. */
+    private void knock() {
+        Server.Ask a = eng.server.asking();
+        if (a == knocking) return;
+        if (door != null) door.dismiss();
+        door = null;
+        knocking = a;
+        if (a == null) return;
+        LinearLayout b = ui.column();
+        LinearLayout top = ui.column();
+        top.setGravity(Gravity.CENTER_HORIZONTAL);
+        Orb o = new Orb(ui).phone(true);
+        o.show(false, -1, true);
+        top.addView(o, new LinearLayout.LayoutParams(ui.dp(120), ui.dp(120)));
+        b.addView(top);
+        TextView t = ui.text(a.name + " wants to connect", 22, ui.ink, true), n = ui.text(a.number, 64, ui.ink, true);
+        TextView w = ui.text("Allow it if the other phone shows the same number. From then on the two send to each other without asking.", 15, ui.soft, false);
+        n.setLetterSpacing(.08f);
+        n.setFontFeatureSettings("tnum");
+        for (TextView x : new TextView[]{t, n, w}) {
+            x.setGravity(Gravity.CENTER);
+            b.addView(x, ui.wide(6));
+        }
+        LinearLayout l = ui.line();
+        l.addView(ui.button("Decline", false, () -> eng.server.decide(a, false)), ui.share(0));
+        l.addView(ui.button("Allow", true, () -> eng.server.decide(a, true)), ui.share(10));
+        b.addView(l, ui.wide(20));
+        door = ui.sheet(b);
+        door.setCanceledOnTouchOutside(false);
+        door.setOnCancelListener(x -> eng.server.decide(a, false));
+        door.show();
+    }
+
+    // ---------- who to send to ----------
+
+    private Runnable target; // keeps an open list of devices up to date
+
+    /** Sends to the device that is connected, or lets the person pick when there are several. */
+    private void to(String title, Runnable send) {
+        List<Mac> known = eng.friends();
+        if (eng.mac != null && known.size() < 2 && others().isEmpty()) {
+            send.run();
+            return;
+        }
+        LinearLayout b = ui.column();
+        b.addView(ui.text(title, 23, ui.ink, true));
+        LinearLayout g = ui.group(ui.lift, 62);
+        b.addView(g, ui.wide(14));
+        TextView none = ui.text("Open Hop on your Mac or the other phone, and keep the two close.", 15, ui.soft, false);
+        b.addView(none, ui.wide(4));
+        Dialog d = ui.sheet(b);
+        String[] shown = {null};
+        target = () -> {
+            List<Mac> all = new ArrayList<>(), near = others();
+            if (eng.mac != null) all.add(eng.mac);
+            all.addAll(near);
+            for (Mac m : eng.friends()) if (all.stream().noneMatch(x -> x.id.equals(m.id))) all.add(m);
+            StringBuilder k = new StringBuilder().append(eng.on);
+            for (Mac m : all) k.append(m.id).append(m.name).append(near.contains(m)).append(';');
+            if (k.toString().equals(shown[0])) return;
+            shown[0] = k.toString();
+            g.removeAllViews();
+            for (Mac m : all) {
+                String now = m == eng.mac && eng.on ? "Connected" : near.contains(m) ? "Nearby" : "Sent as soon as it is near";
+                g.addView(entry(ui.badge(m.phone ? R.drawable.ic_phone : R.drawable.ic_mac, 0xFF5CB4FF, 0xFF0A6CFF, 32), m.name, now, () -> {
+                    d.dismiss();
+                    if (m == eng.mac) send.run();
+                    else eng.pair(m, send);
+                }));
+            }
+            none.setVisibility(near.isEmpty() && !eng.on ? View.VISIBLE : View.GONE);
+        };
+        d.setOnDismissListener(x -> target = null);
+        target.run();
+        d.show();
+    }
+
+    /** The devices nearby that this phone is not connected to now. */
+    private List<Mac> others() {
+        List<Mac> l = new ArrayList<>(eng.nearby);
+        Mac m = eng.mac;
+        if (m != null) l.removeIf(x -> x.id.equals(m.id));
+        return l;
     }
 
     // ---------- find ----------
@@ -230,11 +374,14 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         TextView t = ui.text("This phone", 13, ui.soft, false);
         phone.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         page.addView(phone, ui.wide(44));
-        page.addView(label("Not showing up?"), ui.wide(36));
+        tips = ui.column();
+        page.addView(tips, ui.wide(20));
+        tipShown = null;
+        page.addView(label("Not showing up?"), ui.wide(22));
         LinearLayout g = ui.group(ui.sheet, 62);
         g.addView(entry(ui.badge(R.drawable.ic_mac, 0xFF5CB4FF, 0xFF0A6CFF, 32), "Type the Mac’s address", "Click the Mac at the bottom of Hop to see it", this::typeAddress));
         g.addView(entry(ui.badge(R.drawable.ic_phone, 0xFF5FD9C2, 0xFF12A08C, 32), "Turn on this phone’s hotspot", "Then join it from your Mac. No internet needed.", this::hotspot));
-        g.addView(entry(ui.badge(R.drawable.ic_bluetooth, 0xFF8E8AFF, 0xFF5856D6, 32), "Connect over Bluetooth", "No Wi-Fi needed. Choose Bluetooth on your Mac too.", () -> pick("blue")));
+        g.addView(entry(ui.badge(R.drawable.ic_direct, 0xFF8E8AFF, 0xFF5856D6, 32), "Give Hop to another phone", "Sends the app itself, for example with Quick Share", this::share));
         page.addView(g, ui.wide(8));
         light.show(true, false, false, true);
     }
@@ -288,15 +435,16 @@ public final class MainActivity extends Activity implements Engine.Watcher {
     }
 
     private void find() {
+        tip();
         List<Mac> ms = eng.nearby;
-        boolean blue = eng.way.equals("blue");
-        StringBuilder k = new StringBuilder(blue ? "b" + eng.blue.error : "");
-        for (Mac m : ms) k.append(m.id).append(m.name).append(m.address()).append(';');
+        boolean blue = eng.blue.allowed() && eng.blue.radioOn();
+        StringBuilder k = new StringBuilder(blue ? "b" : "");
+        for (Mac m : ms) k.append(m.id).append(m.name).append(m.host).append(eng.known(m.id) != null).append(';');
         if (k.toString().equals(macsShown)) return;
         macsShown = k.toString();
-        looking.setText(ms.isEmpty() ? "Looking for your Mac" : ms.size() == 1 ? "Found your Mac" : "Found these Macs");
-        hint.setText(ms.isEmpty() && blue ? eng.blue.error.isEmpty() ? "Looking over Bluetooth. Choose Bluetooth in Hop on your Mac too, and keep the two close." : eng.blue.error
-                : ms.isEmpty() ? "Open Hop on it. Both need to be on the same Wi-Fi, or your Mac on this phone’s hotspot." : ms.size() == 1 ? "Tap it to connect" : "Tap yours to connect");
+        looking.setText(ms.isEmpty() ? "Looking for devices" : ms.size() == 1 ? "Found " + ms.get(0).name : "Found these");
+        hint.setText(!ms.isEmpty() ? ms.size() == 1 ? "Tap it to connect" : "Tap one to connect"
+                : blue ? "Open Hop on your Mac or another phone, and keep the two close." : "Open Hop on your Mac or another phone. Without Bluetooth, both need to be on the same Wi-Fi.");
         macs.removeAllViews();
         if (ms.isEmpty()) {
             Orb o = new Orb(ui);
@@ -314,14 +462,14 @@ public final class MainActivity extends Activity implements Engine.Watcher {
             }
             LinearLayout e = ui.column();
             e.setGravity(Gravity.CENTER_HORIZONTAL);
-            Orb o = new Orb(ui);
+            Orb o = new Orb(ui).phone(m.phone);
             o.show(false, -1, true);
             e.addView(o, new LinearLayout.LayoutParams(ui.dp(140), ui.dp(140)));
             TextView n = ui.text(m.name, 16, ui.ink, true);
             n.setGravity(Gravity.CENTER);
             n.setMaxLines(2);
             e.addView(n);
-            TextView a = ui.text(eng.known(m.id) != null ? "Connected before" : m.host.startsWith("127.") ? "Over Bluetooth" : m.address(), 13, ui.soft, false);
+            TextView a = ui.text(eng.known(m.id) != null ? "Connected before" : m.host.isEmpty() || m.host.startsWith("127.") ? "Nearby" : "On this Wi-Fi", 13, ui.soft, false);
             a.setGravity(Gravity.CENTER);
             e.addView(a);
             e.setPadding(ui.dp(6), ui.dp(4), ui.dp(6), ui.dp(10));
@@ -392,15 +540,16 @@ public final class MainActivity extends Activity implements Engine.Watcher {
     // ---------- pair ----------
 
     private TextView pairTitle, number, pairText, yes;
+    private Orb pairOrb;
 
     private void buildPair() {
         title("Hop", null);
         LinearLayout top = ui.column();
         top.setGravity(Gravity.CENTER_HORIZONTAL);
-        Orb o = new Orb(ui);
-        o.show(false, -1, true);
-        top.addView(o, new LinearLayout.LayoutParams(ui.dp(156), ui.dp(156)));
-        orb = o;
+        pairOrb = new Orb(ui);
+        pairOrb.show(false, -1, true);
+        top.addView(pairOrb, new LinearLayout.LayoutParams(ui.dp(156), ui.dp(156)));
+        orb = pairOrb;
         page.addView(top, ui.wide(18));
         pairTitle = ui.text("", 22, ui.ink, true);
         pairTitle.setGravity(Gravity.CENTER);
@@ -428,11 +577,15 @@ public final class MainActivity extends Activity implements Engine.Watcher {
 
     private void pair(Engine.Pairing p) {
         boolean bad = !p.error.isEmpty(), wait = p.number.isEmpty();
+        boolean ph = p.mac.phone;
+        pairOrb.phone(ph);
         pairTitle.setText(bad ? "Not connected" : "Connecting to " + p.mac.name);
         number.setVisibility(bad || wait ? View.GONE : View.VISIBLE);
         number.setText(p.number);
-        pairText.setText(bad ? p.error : wait ? "Asking your Mac" : !p.matched ? "Your Mac should show this same number. If it does, click Allow there and confirm here."
-                : "Now click Allow on your Mac.");
+        pairText.setText(bad ? p.error : wait ? ph ? "Asking " + p.mac.name : "Asking your Mac"
+                : !p.matched ? ph ? "The other phone should show this same number. If it does, tap Allow there and confirm here."
+                : "Your Mac should show this same number. If it does, click Allow there and confirm here."
+                : ph ? "Now tap Allow on the other phone." : "Now click Allow on your Mac.");
         yes.setVisibility(bad || !wait && !p.matched ? View.VISIBLE : View.GONE);
         yes.setText(bad ? "Try again" : "The numbers match");
     }
@@ -442,8 +595,11 @@ public final class MainActivity extends Activity implements Engine.Watcher {
     private TextView big, sub;
     private View update;
     private LinearLayout offers, list;
-    private Ways ways;
-    private TextView heading;
+    private Ways ways; // while the sheet with it is open
+    private LinearLayout chip, tips, near;
+    private android.widget.ImageView chipIcon;
+    private TextView heading, chipText, nearHead;
+    private String tipShown, nearShown;
     private Orb mac;
     private final Map<String, RowView> rows = new HashMap<>();
     private final Map<String, View> cards = new HashMap<>();
@@ -488,6 +644,21 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         sub.setMaxLines(4);
         sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
         page.addView(sub, inset(0));
+        LinearLayout c = ui.line();
+        c.setGravity(Gravity.CENTER);
+        chip = ui.line();
+        chip.setGravity(Gravity.CENTER);
+        chip.setMinimumHeight(ui.dp(34));
+        chip.setPadding(ui.dp(13), ui.dp(5), ui.dp(15), ui.dp(5));
+        chip.setBackground(ui.press(glass(17), 17));
+        chipIcon = ui.icon(R.drawable.ic_wifi, ui.accent, 17);
+        chipText = ui.text("", 13, ui.ink, true);
+        chipText.setPadding(ui.dp(7), 0, 0, 0);
+        chip.addView(chipIcon);
+        chip.addView(chipText);
+        Ui.tap(chip, this::connection);
+        c.addView(chip);
+        page.addView(c, ui.wide(10));
 
         LinearLayout tiles = ui.line();
         tiles.setGravity(Gravity.CENTER);
@@ -498,8 +669,18 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         me = ((LinearLayout) files).getChildAt(0);
         page.addView(tiles, ui.wide(34));
 
-        ways = new Ways(ui, glass(26), this::pick);
-        page.addView(ways, ui.wide(26));
+        tips = ui.column();
+        page.addView(tips, ui.wide(22));
+        tipShown = null;
+
+        nearHead = label("Also nearby");
+        page.addView(nearHead, ui.wide(24));
+        android.widget.HorizontalScrollView h = new android.widget.HorizontalScrollView(this);
+        h.setHorizontalScrollBarEnabled(false);
+        near = ui.line();
+        h.addView(near);
+        page.addView(h, ui.wide(8));
+        nearShown = null;
 
         heading = label("Recents");
         page.addView(heading, ui.wide(26));
@@ -539,6 +720,10 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         if (eng.on) primed = true;
         update.setVisibility(eng.on && eng.updateReady() ? View.VISIBLE : View.GONE);
         ways();
+        tip();
+        near();
+        Mac other = eng.mac;
+        mac.phone(other != null && other.phone);
 
         double size = 0, moved = 0, speed = 0;
         int n = 0;
@@ -553,7 +738,7 @@ public final class MainActivity extends Activity implements Engine.Watcher {
             speed += r.speed;
         }
         boolean fresh = landed != null && System.nanoTime() - landedAt < 5_000_000_000L;
-        boolean move = lead != null && eng.on;
+        boolean move = lead != null && (eng.on || lead.here);
         if (move) {
             mac.show(false, Math.min(.999, moved / size), lead.toMac());
             big.setText((int) (moved * 100 / size) + "%");
@@ -563,17 +748,16 @@ public final class MainActivity extends Activity implements Engine.Watcher {
                 s.append("\n").append(Ui.size((long) speed)).append("/s");
                 String l = Ui.left((size - moved) / speed);
                 if (!l.isEmpty()) s.append(", ").append(l);
-                if (eng.overBlue() && (size - moved) / speed > 180) s.append("\nDirect is much faster");
             }
             sub.setText(s);
         } else if (fresh) {
             mac.show(false, 1, landed.toMac());
             big.setText(landed.toMac() ? "Sent" : "Saved");
             big.setTextSize(26);
-            sub.setText(landed.title() + "\n" + Ui.size(landed.size) + " in " + Ui.took(landed.took));
+            sub.setText(landed.title() + (landed.here ? " from " + landed.from : "") + "\n" + Ui.size(landed.size) + " in " + Ui.took(landed.took));
         } else if (!eng.on) {
             mac.show(true, -1, true);
-            big.setText("Looking for your Mac");
+            big.setText("Looking for " + eng.them());
             big.setTextSize(26);
             sub.setText(about());
         } else {
@@ -587,7 +771,111 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         rows(rs);
     }
 
-    // ---------- the three ways ----------
+    /** Other devices in reach. A tap moves over to one, and back again. */
+    private void near() {
+        List<Mac> ms = others();
+        StringBuilder k = new StringBuilder();
+        for (Mac m : ms) k.append(m.id).append(m.name).append(';');
+        if (k.toString().equals(nearShown)) return;
+        nearShown = k.toString();
+        near.removeAllViews();
+        for (Mac m : ms) {
+            LinearLayout e = ui.column();
+            e.setGravity(Gravity.CENTER_HORIZONTAL);
+            Orb o = new Orb(ui).phone(m.phone);
+            o.show(false, -1, true);
+            e.addView(o, new LinearLayout.LayoutParams(ui.dp(76), ui.dp(76)));
+            TextView n = ui.text(m.name, 12, ui.ink, false);
+            n.setGravity(Gravity.CENTER);
+            n.setMaxLines(2);
+            n.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            e.addView(n);
+            e.setPadding(ui.dp(4), ui.dp(2), ui.dp(4), ui.dp(8));
+            e.setBackground(ui.press(null, 20));
+            Ui.tap(e, () -> eng.pair(m));
+            near.addView(e, new LinearLayout.LayoutParams(ui.dp(96), ViewGroup.LayoutParams.WRAP_CONTENT));
+            pop(o);
+        }
+        nearHead.setVisibility(ms.isEmpty() ? View.GONE : View.VISIBLE);
+        near.setVisibility(ms.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    // ---------- the one thing that would help now ----------
+
+    /** At most one, and only when a tap makes a real difference. */
+    private void tip() {
+        Mac m = eng.mac;
+        boolean here = eng.on, slow = here && eng.overBlue(), phone = m != null && m.phone, auto = eng.way.equals("auto");
+        boolean blueOff = eng.blue.allowed() && !eng.blue.radioOn(), wifiOff = !eng.direct.radioOn();
+        if (!eng.blue.allowed() && eng.blue.possible() && !here) tip("allow", R.drawable.ic_bluetooth, "Let Hop find devices nearby", "Then it also connects without a shared Wi-Fi", "Allow", () -> ask(8, needs()));
+        else if (blueOff && !here) tip("blue", R.drawable.ic_bluetooth, "Bluetooth is off", "Hop finds devices nearby with it", "Turn on", () -> open(new Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)));
+        else if (wifiOff && (!here || slow)) tip("wifi", R.drawable.ic_wifi, "Wi-Fi is off", "You don’t have to join a network, but files go much faster with it on", "Turn on", this::wifiPanel);
+        else if (slow && phone && !eng.direct.allowed()) tip("direct", R.drawable.ic_direct, "Send at full speed", "Hop needs your permission for a private Wi-Fi between the two phones", "Allow", () -> ask(8, needs()));
+        else if (slow && phone && eng.need.equals("wifi")) tip("need", R.drawable.ic_wifi, "Turn on Wi-Fi on " + m.name, "Then files go at full speed. It does not have to join a network.", null, null);
+        else if (slow && phone && eng.need.equals("allow")) tip("needs", R.drawable.ic_wifi, "Open Hop on " + m.name, "It has to allow a private Wi-Fi once. Then files go at full speed.", null, null);
+        else if (phone && !slow && eng.lack.equals("wifi") && wifiOff) tip("lack", R.drawable.ic_wifi, "Turn on Wi-Fi", "Then what is sent to this phone comes at full speed", "Turn on", this::wifiPanel);
+        else if (slow && !phone && auto && eng.macHome()) tip("join", R.drawable.ic_wifi, "Go much faster", "Join the Wi-Fi that your Mac is on. Or use Direct: your Mac then leaves its Wi-Fi until the files are there.", "Join", this::wifiPanel, "Direct", () -> pick("direct"));
+        else if (here && !phone && eng.slowWifi() && !slow) tip("band", R.drawable.ic_wifi, "This Wi-Fi is slow", "It is on 2.4 GHz. Use your router’s 5 GHz network on both.", "Change", this::wifiPanel);
+        else tip("", 0, "", "", null, null);
+    }
+
+    private void wifiPanel() {
+        open(new Intent(Settings.Panel.ACTION_WIFI));
+    }
+
+    /** What to show, and one or two things to tap. */
+    private void tip(String id, int icon, String title, String words, String act, Runnable run) {
+        tip(id, icon, title, words, act, run, null, null);
+    }
+
+    private void tip(String id, int icon, String title, String words, String act, Runnable run, String other, Runnable second) {
+        String k = id + title + words;
+        if (k.equals(tipShown)) return;
+        tipShown = k;
+        tips.removeAllViews();
+        if (id.isEmpty()) return;
+        LinearLayout c = ui.line();
+        c.setBackground(ui.round(ui.sheet, 22));
+        c.setPadding(ui.dp(15), ui.dp(12), ui.dp(8), ui.dp(12));
+        c.addView(ui.badge(icon, 0xFFFFB340, 0xFFFF8A00, 32));
+        LinearLayout w = ui.column();
+        w.addView(ui.text(title, 16, ui.ink, true));
+        w.addView(ui.text(words, 13, ui.soft, false), ui.wide(1));
+        c.addView(w, ui.share(13));
+        LinearLayout a = ui.column();
+        if (act != null) a.addView(ui.quiet(act, ui.link, run));
+        if (other != null) a.addView(ui.quiet(other, ui.link, second));
+        c.addView(a);
+        tips.addView(c);
+    }
+
+    // ---------- how the two are connected ----------
+
+    private void connection() {
+        Mac m = eng.mac;
+        if (m == null) return;
+        LinearLayout b = ui.column();
+        b.addView(ui.text("How to connect", 23, ui.ink, true));
+        if (m.phone) {
+            b.addView(ui.text("Hop picks the fastest way by itself: the same Wi-Fi, or a private one that it makes between the two phones. Bluetooth fills in until that is there.", 15, ui.soft, false), ui.wide(6));
+            ui.sheet(b).show();
+            return;
+        }
+        LinearLayout g = ui.group(ui.lift, 16);
+        g.addView(toggle("Automatic", "Hop picks the fastest way by itself", eng.way.equals("auto"), v -> {
+            if (v) pick("auto");
+            else if (eng.way.equals("auto")) pick("wifi");
+        }));
+        b.addView(g, ui.wide(14));
+        b.addView(label("Or always the same way"), ui.wide(18));
+        ways = new Ways(ui, ui.round(ui.dark ? 0x24FFFFFF : 0x12000000, 26), this::pick);
+        b.addView(ways, ui.wide(8));
+        b.addView(ui.text("With Direct your Mac leaves its own Wi-Fi until you are done. The others leave it where it is.", 13, ui.soft, false), inset(10));
+        Dialog d = ui.sheet(b);
+        d.setOnDismissListener(x -> ways = null);
+        ways();
+        d.show();
+    }
 
     private void pick(String way) {
         if (way.equals("direct")) {
@@ -629,6 +917,9 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         } else if (code == 7) {
             if (eng.blue.allowed()) pick("blue");
             else say("Without this permission Hop cannot use Bluetooth.");
+        } else if (code == 8) {
+            if (eng.direct.allowed()) new Thread(() -> eng.tellDirect(false)).start();
+            welcomed();
         }
         changed();
     }
@@ -636,43 +927,51 @@ public final class MainActivity extends Activity implements Engine.Watcher {
     private void ways() {
         String via = eng.via();
         int b = eng.phoneBand();
+        chip.setVisibility(eng.on ? View.VISIBLE : View.GONE);
+        chipIcon.setImageResource(via.equals("blue") ? R.drawable.ic_bluetooth : via.equals("direct") ? R.drawable.ic_direct : R.drawable.ic_wifi);
+        chipText.setText(via.equals("blue") ? "Bluetooth" : via.equals("direct") ? "Private Wi-Fi" : b > 0 ? "Wi-Fi, " + (b == 2 ? "2.4" : b) + " GHz" : "Wi-Fi");
+        if (ways == null) return;
         ways.show(eng.way, via.equals(eng.way), eng.slowWifi() ? "Slow, 2.4 GHz" : via.equals("wifi") && b > 4 ? "Fast, " + b + " GHz" : "Same network",
                 via.equals("direct") ? "Connected" : "Fastest, no network", via.equals("blue") ? "Connected, slow" : "Slow, no network");
     }
 
-    /** What is going on with the chosen way, or what to do. */
+    /** What is going on, or what to do. */
     private String about() {
         Direct d = eng.direct;
+        Mac m = eng.mac;
         String via = eng.via();
-        boolean there = via.equals(eng.way);
+        boolean phone = m != null && m.phone;
+        if (phone || eng.way.equals("auto") || eng.on && via.equals(eng.way)) {
+            if (!eng.on) return phone ? "Open Hop on it and keep the two close." : eng.blue.allowed() && eng.blue.radioOn() ? "Open Hop on it and keep the two close. They need no Wi-Fi in common."
+                    : "Open Hop on it. On the same Wi-Fi they connect by themselves.";
+            if (via.equals("blue")) return phone ? "Ready. Bigger files go over a private Wi-Fi that Hop makes when you send." : "Ready, encrypted. Your Mac stays on its Wi-Fi.";
+            if (via.equals("direct")) return "Ready, at full speed" + (phone ? "." : ". It ends by itself when you are done.");
+            return "Ready, encrypted";
+        }
         switch (eng.way) {
             case "direct":
-                if (there) return "Connected directly" + (d.mhz > 4000 ? " at 5 GHz" : "") + ", encrypted. It ends by itself when you are done.";
                 if (!d.error.isEmpty()) return d.error;
                 if (eng.on) return "Switching to a direct link";
                 return d.joined ? "Your Mac has joined. Connecting." : d.state == Direct.UP ? "Ready. Now choose Direct in Hop on your Mac." : "Making a private link for your Mac";
             case "blue":
-                if (there) return "Connected over Bluetooth, encrypted. Your Mac stays on its Wi-Fi.";
                 if (!eng.blue.error.isEmpty()) return eng.blue.error;
-                return eng.on ? "Switching to Bluetooth. Keep the two close." : "Open Hop on your Mac and keep the two close. The first time, choose Bluetooth there too.";
+                return eng.on ? "Switching to Bluetooth. Keep the two close." : "Open Hop on your Mac and keep the two close.";
             default:
-                if (eng.slowWifi()) return "Connected, but over 2.4 GHz Wi-Fi, which is slow. Use your router’s 5 GHz network on both, or choose Direct.";
-                if (eng.on) return "Connected, encrypted";
-                return "Open Hop on it. On the same Wi-Fi they connect by themselves. If you share none, choose Direct or Bluetooth.";
+                return eng.on ? "Ready, encrypted" : "Open Hop on it, on the same Wi-Fi. Tap Settings, How to connect, for other ways.";
         }
     }
 
     private void offers(List<Row> rs) {
         Set<String> keep = new HashSet<>();
         for (Row r : rs) {
-            if (!eng.on || r.toMac() || r.text || !r.state.equals("offered") || eng.auto() || eng.downs.containsKey(r.id)) continue;
+            if (!eng.on && !r.here || r.toMac() || r.text || !r.state.equals("offered") || eng.auto() || eng.downs.containsKey(r.id)) continue;
             keep.add(r.id);
             if (cards.containsKey(r.id)) continue;
             LinearLayout c = ui.column();
             c.setBackground(ui.round(ui.sheet, 26));
             c.setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(16));
             c.addView(ui.text(r.title(), 20, ui.ink, true));
-            c.addView(ui.text(Ui.size(r.size) + " from your Mac", 15, ui.soft, false), ui.wide(2));
+            c.addView(ui.text(Ui.size(r.size) + " from " + (r.here ? r.from : eng.them()), 15, ui.soft, false), ui.wide(2));
             LinearLayout l = ui.line();
             l.addView(ui.button("Decline", false, () -> eng.cancel(r.id)), ui.share(0));
             l.addView(ui.button("Save", true, () -> eng.accept(r)), ui.share(10));
@@ -692,7 +991,7 @@ public final class MainActivity extends Activity implements Engine.Watcher {
             if (known.contains(u.id)) continue;
             String k = "up" + System.identityHashCode(u);
             keep.add(k);
-            row(k, at++).show(true, R.drawable.ic_mac, u.title(), Ui.size(u.size) + (eng.on ? ", getting ready" : ", waiting for your Mac"), true, 0, "Cancel", () -> eng.cancel(u));
+            row(k, at++).show(true, out(), u.title(), Ui.size(u.size) + (u.asking ? ", waiting for " + eng.them() + " to accept" : eng.on ? ", getting ready" : ", waiting for " + eng.them()), true, 0, "Cancel", () -> eng.cancel(u));
         }
         for (Row r : rs) {
             if (cards.containsKey(r.id)) continue;
@@ -707,7 +1006,7 @@ public final class MainActivity extends Activity implements Engine.Watcher {
                     else open(new Intent(Intent.ACTION_VIEW, Uri.parse(r.link)));
                 });
             } else if (r.live()) {
-                if (!r.toMac() && !r.state.equals("moving") && !eng.downs.containsKey(r.id)) {
+                if (!r.toMac() && !r.state.equals("moving") && !eng.downs.containsKey(r.id) && !(r.here && r.state.equals("paused"))) {
                     act = "Save";
                     run = () -> eng.accept(r);
                 } else {
@@ -723,8 +1022,8 @@ public final class MainActivity extends Activity implements Engine.Watcher {
                     else say("They are in Downloads, in the Hop folder.");
                 };
             }
-            v.show(r.toMac(), r.text ? R.drawable.ic_text : r.zip ? R.drawable.ic_folder : r.toMac() ? R.drawable.ic_mac : R.drawable.ic_phone,
-                    r.title(), words(r), r.live() && !r.text, r.size > 0 ? (double) r.moved / r.size : 0, act, run);
+            v.show(r.toMac(), r.text ? R.drawable.ic_text : r.zip ? R.drawable.ic_folder : r.toMac() ? out() : R.drawable.ic_phone,
+                    r.title(), words(r), r.live() && !r.text && !(r.toMac() && r.state.equals("offered")), r.size > 0 ? (double) r.moved / r.size : 0, act, run);
             // A long press copies a link instead of opening it.
             v.setOnLongClickListener(r.link.isEmpty() ? null : x -> {
                 eng.text(r.id, this::copy);
@@ -736,13 +1035,21 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         list.setVisibility(rows.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
+    private int out() {
+        Mac m = eng.mac;
+        return m != null && m.phone ? R.drawable.ic_phone : R.drawable.ic_mac;
+    }
+
     private RowView row(String id, int at) {
         RowView v = rows.get(id);
         if (v == null) {
             v = new RowView(ui);
             rows.put(id, v);
             list.addView(v, Math.min(at, list.getChildCount()), ui.wide(0));
-            for (Row r : eng.rows) if (r.id.equals(id) && !r.pic.isEmpty()) eng.bytes(r.pic, v::picture);
+            for (Row r : eng.rows) if (r.id.equals(id)) {
+                if (r.photo != null) v.picture(r.photo);
+                else if (!r.pic.isEmpty()) eng.bytes(r.pic, v::picture);
+            }
         } else if (list.indexOfChild(v) != at) {
             list.removeView(v);
             list.addView(v, Math.min(at, list.getChildCount()));
@@ -751,18 +1058,18 @@ public final class MainActivity extends Activity implements Engine.Watcher {
     }
 
     private String words(Row r) {
-        if (r.text) return r.toMac() ? "Text sent to your Mac" : "Text from your Mac";
-        if (r.live() && !eng.on) return "At " + Ui.size(r.moved) + " of " + Ui.size(r.size) + ". Continues when your Mac is back.";
+        if (r.text) return r.toMac() ? "Text sent to " + eng.them() : "Text from " + (r.here ? r.from : eng.them());
+        if (r.live() && !eng.on && !r.here) return "At " + Ui.size(r.moved) + " of " + Ui.size(r.size) + ". Continues when " + eng.them() + " is back.";
         switch (r.state) {
             case "offered":
-                return Ui.size(r.size);
+                return r.toMac() ? Ui.size(r.size) + ", waiting for " + eng.them() + " to accept" : Ui.size(r.size);
             case "moving":
                 String l = r.speed > 1000 ? Ui.left((r.size - r.moved) / r.speed) : "";
                 return Ui.size(r.moved) + " of " + Ui.size(r.size) + (l.isEmpty() ? "" : ", " + l);
             case "paused":
                 return "Paused at " + Ui.size(r.moved) + " of " + Ui.size(r.size);
             case "done":
-                return Ui.size(r.size) + (r.toMac() ? " sent in " : " saved in ") + Ui.took(r.took);
+                return Ui.size(r.size) + (r.toMac() ? " sent in " : r.here ? " from " + r.from + " in " : " saved in ") + Ui.took(r.took);
             case "cancelled":
                 return r.err.isEmpty() ? "Cancelled" : r.err;
             default:
@@ -877,6 +1184,21 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         d.show();
     }
 
+    /** Hands the app itself to another phone, through whatever that phone can receive with. */
+    private void share() {
+        java.io.File dir = new java.io.File(getCacheDir(), "app"), f = new java.io.File(dir, "Hop.apk");
+        try {
+            dir.mkdirs();
+            java.nio.file.Files.copy(new java.io.File(getApplicationInfo().sourceDir).toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.io.IOException e) {
+            say("This phone did not hand out the app.");
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_SEND).setType("application/vnd.android.package-archive").putExtra(Intent.EXTRA_STREAM, HopFiles.uri(f)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        i.setClipData(ClipData.newRawUri("", HopFiles.uri(f)));
+        open(Intent.createChooser(i, "Give Hop to another phone"));
+    }
+
     // ---------- settings ----------
 
     private void settings() {
@@ -884,7 +1206,7 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         b.addView(ui.text("Settings", 23, ui.ink, true));
         LinearLayout g = ui.group(ui.lift, 16);
         g.addView(toggle("Save files without asking", "They go to Downloads, in the Hop folder", eng.auto(), eng::auto));
-        g.addView(toggle("Stay ready in the background", "Your Mac can send while Hop is closed", eng.background(), eng::background));
+        g.addView(toggle("Stay ready in the background", "Others can send to you while Hop is closed", eng.background(), eng::background));
         b.addView(g, ui.wide(16));
         Dialog d = ui.sheet(b);
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
@@ -906,6 +1228,18 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         });
         b.addView(test, ui.wide(6));
         b.addView(result, ui.wide(2));
+        b.addView(ui.quiet("How to connect", ui.link, () -> {
+            d.dismiss();
+            connection();
+        }), ui.wide(6));
+        b.addView(ui.quiet("Your devices", ui.link, () -> {
+            d.dismiss();
+            devices();
+        }), ui.wide(6));
+        b.addView(ui.quiet("Give Hop to another phone", ui.link, () -> {
+            d.dismiss();
+            share();
+        }), ui.wide(6));
         b.addView(ui.quiet("Send with Android’s Bluetooth", ui.link, () -> {
             d.dismiss();
             askBluetooth();
@@ -914,9 +1248,33 @@ public final class MainActivity extends Activity implements Engine.Watcher {
             d.dismiss();
             eng.forget();
         }), ui.wide(6));
-        TextView v = ui.text("Hop 2.4", 13, ui.soft, false);
+        TextView v = ui.text("Hop " + eng.version(), 13, ui.soft, false);
         v.setGravity(Gravity.CENTER);
         b.addView(v, ui.wide(4));
+        d.show();
+    }
+
+    /** Everyone who may send here without asking, and the way to end that. */
+    private void devices() {
+        LinearLayout b = ui.column();
+        b.addView(ui.text("Your devices", 23, ui.ink, true));
+        b.addView(ui.text("These connect without asking. Tap one to remove it.", 15, ui.soft, false), ui.wide(6));
+        LinearLayout g = ui.group(ui.lift, 62);
+        b.addView(g, ui.wide(14));
+        Dialog d = ui.sheet(b);
+        for (Mac m : eng.friends()) g.addView(entry(ui.badge(m.phone ? R.drawable.ic_phone : R.drawable.ic_mac, 0xFF5CB4FF, 0xFF0A6CFF, 32), m.name, m.phone ? "Phone" : "Mac", () -> {
+            d.dismiss();
+            LinearLayout q = ui.column();
+            q.addView(ui.text("Remove " + m.name + "?", 23, ui.ink, true));
+            q.addView(ui.text("The two have to compare numbers again before they can send.", 15, ui.soft, false), ui.wide(6));
+            Dialog x = ui.sheet(q);
+            q.addView(ui.button("Remove", true, () -> {
+                x.dismiss();
+                eng.drop(m);
+            }), ui.wide(16));
+            q.addView(ui.quiet("Keep", ui.link, x::dismiss), ui.wide(4));
+            x.show();
+        }));
         d.show();
     }
 

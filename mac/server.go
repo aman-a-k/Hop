@@ -60,14 +60,14 @@ type Hub struct {
 	history   string // file that remembers finished transfers
 	saved     string
 	direct    direct
-	way       string // the way that was chosen: wifi, direct or blue
+	way       string // auto, or the one way that was chosen: wifi, direct or blue
 	blue      blue
 	blueLog   string
 }
 
 func newHub(c *Config, save string) *Hub {
 	h := &Hub{cfg: c, code: newCode(), saveDir: save, clients: map[*client]bool{}, windows: map[string]*client{}, pulls: map[string]*pull{},
-		asks: map[string]*ask{}, refused: map[string]time.Time{}, near: map[string]*near{}, way: "wifi", blue: blue{wake: make(chan struct{})},
+		asks: map[string]*ask{}, refused: map[string]time.Time{}, near: map[string]*near{}, way: "auto", blue: blue{wake: make(chan struct{})},
 		direct: direct{tool: "/usr/sbin/networksetup", tick: 2 * time.Second, addresses: addresses, onWifi: portInUse, jobs: make(chan wifiJob)}}
 	h.host, _ = os.Hostname()
 	if !strings.HasSuffix(h.host, ".local") {
@@ -422,11 +422,22 @@ func (h *Hub) notify(t string) {
 func (h *Hub) sendText(w http.ResponseWriter, r *http.Request) {
 	var q struct {
 		Text string `json:"text"`
+		ID   string `json:"id"` // the same when it is sent again because the answer got lost
 	}
 	if !readJSON(w, r, &q) {
 		return
 	}
 	q.Text = strings.TrimSpace(q.Text)
+	if len(q.ID) != 16 || strings.Trim(q.ID, "0123456789abcdef") != "" {
+		q.ID = randHex(8)
+	}
+	h.mu.Lock()
+	again := slices.ContainsFunc(h.batches, func(b *Batch) bool { return b.ID == q.ID })
+	h.mu.Unlock()
+	if again {
+		w.WriteHeader(204)
+		return
+	}
 	if q.Text == "" || len(q.Text) > 1<<20 {
 		http.Error(w, "Text can be up to 1 MB. Send longer text as a file.", 400)
 		return
@@ -438,7 +449,7 @@ func (h *Hub) sendText(w http.ResponseWriter, r *http.Request) {
 		h.notify("Text arrived from your phone")
 	}
 	short := []rune(strings.Join(strings.Fields(q.Text[:min(len(q.Text), 1000)]), " "))
-	b := &Batch{ID: randHex(8), Dir: dir, Text: q.Text, Label: strings.ToValidUTF8(string(short[:min(len(short), 160)]), ""), State: "done",
+	b := &Batch{ID: q.ID, Dir: dir, Text: q.Text, Label: strings.ToValidUTF8(string(short[:min(len(short), 160)]), ""), State: "done",
 		Size: int64(len(q.Text)), At: time.Now(), stop: func() {}, Files: []*File{{ID: randHex(8), Name: "text", Done: true}}}
 	h.mu.Lock()
 	h.batches = append(h.batches, b)
@@ -574,7 +585,7 @@ func (h *Hub) snapshot(mac bool) []byte {
 		}
 		vs = append(vs, v)
 	}
-	s := map[string]any{"items": vs, "id": h.cfg.ID, "mac": strings.TrimSuffix(h.host, ".local"), "v": version, "way": h.way, "band": h.macBand}
+	s := map[string]any{"items": vs, "id": h.cfg.ID, "mac": strings.TrimSuffix(h.host, ".local"), "v": version, "way": h.way, "band": h.macBand, "home": h.direct.usual}
 	if !mac && time.Since(h.direct.wishAt) < 20*time.Second {
 		s["direct"] = map[string]any{"id": h.direct.wish, "on": h.direct.wishOn}
 	}
@@ -584,6 +595,7 @@ func (h *Hub) snapshot(mac bool) []byte {
 	if mac {
 		s["direct"] = h.directState()
 		s["blue"] = h.blue.now
+		s["bluetooth"] = h.cfg.Blue
 		s["via"] = h.via()
 		s["pband"] = bandOf(h.phoneWifi)
 		s["can"] = h.phoneCan
@@ -649,7 +661,7 @@ func (h *Hub) events(w http.ResponseWriter, r *http.Request) {
 	} else {
 		h.phoneAt = time.Now()
 		name := "Your phone"
-		if n := r.Header.Get("X-Hop-Phone"); n != "" {
+		if n := nameOf(r); n != "" {
 			name = phoneName(n)
 		}
 		if name != h.cfg.Phone {
@@ -751,7 +763,7 @@ func (h *Hub) loop() {
 		n++
 		var addrs []string
 		usual := false
-		if n%12 == 0 {
+		if n%12 == 1 {
 			addrs, usual = addresses(), h.direct.onWifi(h.wifiPort())
 		}
 		h.mu.Lock()
@@ -793,6 +805,7 @@ func (h *Hub) loop() {
 		if p := h.phoneHere(); p != phone {
 			phone, h.dirty = p, true
 		}
+		h.restBlue()
 		if m := h.blueMode(); m != mode {
 			mode = m
 			h.wakeBlue()

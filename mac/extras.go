@@ -108,6 +108,16 @@ func (h *Hub) set(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "That setting could not be saved: "+err.Error(), 500)
 			return
 		}
+	case "blue": // from now on Hop may use Bluetooth, and macOS asks once whether that is all right
+		h.mu.Lock()
+		h.cfg.Blue = true
+		err := h.cfg.save()
+		h.wakeBlue()
+		h.mu.Unlock()
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
 	case "folder":
 		if runtime.GOOS != "darwin" {
 			http.Error(w, "Choosing a folder needs a Mac.", http.StatusNotImplemented)
