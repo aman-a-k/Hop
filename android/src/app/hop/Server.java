@@ -650,7 +650,7 @@ final class Server {
 
     /** One transfer from another phone. */
     private final class Got {
-        final String id = random(8);
+        String id = random(8);
         final Guest guest;
         final List<Part> parts = new ArrayList<>();
         String label = "", state = "moving", err = "", text = "";
@@ -965,7 +965,14 @@ final class Server {
 
     private void text(Call c, Guest g) throws IOException, Bad {
         Got x = new Got(g);
-        x.text = c.json().optString("text").trim();
+        JSONObject q = c.json();
+        x.text = q.optString("text").trim();
+        String id = q.optString("id"); // the same when it is sent again because the answer got lost
+        if (id.matches("[0-9a-f]{16}")) x.id = id;
+        for (Got o : all()) if (o.id.equals(x.id)) {
+            c.ok();
+            return;
+        }
         if (x.text.isEmpty() || x.text.length() > 1 << 20) throw new Bad(400, "Text can be up to 1 MB. Send longer text as a file.");
         String s = x.text.replaceAll("\\s+", " ");
         x.label = s.length() > 160 ? s.substring(0, 160) : s;

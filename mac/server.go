@@ -422,11 +422,22 @@ func (h *Hub) notify(t string) {
 func (h *Hub) sendText(w http.ResponseWriter, r *http.Request) {
 	var q struct {
 		Text string `json:"text"`
+		ID   string `json:"id"` // the same when it is sent again because the answer got lost
 	}
 	if !readJSON(w, r, &q) {
 		return
 	}
 	q.Text = strings.TrimSpace(q.Text)
+	if len(q.ID) != 16 || strings.Trim(q.ID, "0123456789abcdef") != "" {
+		q.ID = randHex(8)
+	}
+	h.mu.Lock()
+	again := slices.ContainsFunc(h.batches, func(b *Batch) bool { return b.ID == q.ID })
+	h.mu.Unlock()
+	if again {
+		w.WriteHeader(204)
+		return
+	}
 	if q.Text == "" || len(q.Text) > 1<<20 {
 		http.Error(w, "Text can be up to 1 MB. Send longer text as a file.", 400)
 		return
@@ -438,7 +449,7 @@ func (h *Hub) sendText(w http.ResponseWriter, r *http.Request) {
 		h.notify("Text arrived from your phone")
 	}
 	short := []rune(strings.Join(strings.Fields(q.Text[:min(len(q.Text), 1000)]), " "))
-	b := &Batch{ID: randHex(8), Dir: dir, Text: q.Text, Label: strings.ToValidUTF8(string(short[:min(len(short), 160)]), ""), State: "done",
+	b := &Batch{ID: q.ID, Dir: dir, Text: q.Text, Label: strings.ToValidUTF8(string(short[:min(len(short), 160)]), ""), State: "done",
 		Size: int64(len(q.Text)), At: time.Now(), stop: func() {}, Files: []*File{{ID: randHex(8), Name: "text", Done: true}}}
 	h.mu.Lock()
 	h.batches = append(h.batches, b)

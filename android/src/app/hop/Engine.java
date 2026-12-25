@@ -29,6 +29,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -400,6 +401,7 @@ final class Engine {
     }
 
     private volatile CountDownLatch finding;
+    private volatile Mac sure;
 
     private void follow() {
         long pause = 500;
@@ -460,7 +462,11 @@ final class Engine {
     /** The other side may have a new address, so look for the one with the same identity. */
     private boolean find(Mac m) {
         if (m.tunnel > 0 && !onDirect) return true;
-        if (m.phone && !join.host.isEmpty() && !join.leadsTo(m.host)) join.stop();
+        if (sure == m) { // it has just answered there
+            sure = null;
+            return true;
+        }
+        if (m.phone && !trying && !join.host.isEmpty() && !join.leadsTo(m.host)) join.stop();
         CountDownLatch got = finding = new CountDownLatch(1);
         if (m.phone && !way.equals("wifi")) pool.execute(() -> reach(m, got));
         Finder f = new Finder(ctx, x -> {
@@ -477,7 +483,7 @@ final class Engine {
         });
         f.start();
         try {
-            return got.await(m.phone && air.of(m.id) != null ? 12 : 4, TimeUnit.SECONDS);
+            return got.await(m.phone && blue.allowed() && blue.radioOn() ? 13 : 4, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             return false; // try again later
         } finally {
@@ -488,17 +494,21 @@ final class Engine {
     /** Goes to a phone over Bluetooth, unless it turns up on a network first. */
     private void reach(Mac m, CountDownLatch got) {
         try {
-            if (!Net.local().isEmpty() && got.await(1500, TimeUnit.MILLISECONDS)) return;
-            Blue.Line l = blue.to(m.id);
-            Air.Seen s = air.of(m.id);
-            if (l == null && s != null && air.theirs(s) && got.await(4, TimeUnit.SECONDS)) return;
-            if (l == null && s != null) {
-                l = air.open(s);
-                blue.known(l, m.id, true); // the certificate proves it on the first request
+            boolean own = m.host.startsWith(Direct.PREFIX) && !Join.address().isEmpty(); // on a private Wi-Fi with it, so give that more time
+            if (!Net.local().isEmpty() && got.await(own ? 6000 : 1500, TimeUnit.MILLISECONDS)) return;
+            for (int i = 0; i < 40 && mac == m && (!on || switching); i++) { // it may take a moment until it is heard
+                Blue.Line l = blue.to(m.id);
+                Air.Seen s = air.of(m.id);
+                if (l == null && s != null && (i > 14 || !air.theirs(s))) {
+                    l = air.open(s);
+                    blue.known(l, m.id, true); // the certificate proves it on the first request
+                }
+                if (l != null && got.getCount() > 0) {
+                    m.tunnel = l.port;
+                    got.countDown();
+                }
+                if (got.await(300, TimeUnit.MILLISECONDS)) return;
             }
-            if (l == null || mac != m || on || got.getCount() == 0) return;
-            m.tunnel = l.port;
-            got.countDown();
         } catch (IOException | RuntimeException e) {
             Log.i("Hop", "bluetooth: " + e);
         } catch (InterruptedException e) {
@@ -958,7 +968,7 @@ final class Engine {
     /** Leaves the other phone's network when nothing has moved for a while. Bluetooth is still there to go on with. */
     private void guest() {
         Mac m = mac;
-        if (join.host.isEmpty()) return;
+        if (trying || join.host.isEmpty()) return;
         boolean there = !Join.address().isEmpty(), here = m != null && m.tunnel == 0 && join.leadsTo(m.host);
         if (moving()) joinAt = System.nanoTime();
         if (there && here && since(joinAt) < (visible > 0 ? PATIENCE : 20)) return;
@@ -973,18 +983,30 @@ final class Engine {
         moved();
     }
 
-    /** Looks for something faster while Bluetooth is all there is. What is on its way keeps moving meanwhile. */
+    /** Whether there is enough on its way for a network of its own to pay off. */
+    private boolean much() {
+        long n = 0;
+        for (Up u : ups) n += u.size;
+        for (Row r : rows) if (r.live() && r.toMac()) n -= r.moved;
+        return n > 40_000_000;
+    }
+
+    /**
+     * Looks for something faster while Bluetooth, or a Wi-Fi on the slow band, is all there is. What is on its way
+     * keeps moving meanwhile.
+     */
     private void better() {
         while (true) {
             Mac m = mac;
             Net n = net;
-            boolean use = m != null && n != null && overBlue() && !switching && way.equals("auto") && (visible > 0 || busy());
+            boolean slow = m != null && m.phone && slowWifi() && much();
+            boolean use = m != null && n != null && (overBlue() || slow) && !switching && way.equals("auto") && (visible > 0 || busy());
             try {
                 synchronized (minder) {
                     minder.wait(use ? 1000 : visible > 0 || busy() ? 1500 : 3600_000);
                 }
-                if (!use || mac != m || !overBlue()) continue;
-                if (since(lookedAt) > 6 && !Net.local().isEmpty()) {
+                if (!use || mac != m || !overBlue() && !slow) continue;
+                if (!slow && since(lookedAt) > 6 && !Net.local().isEmpty()) {
                     lookedAt = System.nanoTime();
                     if (sameNetwork(m)) continue;
                 }
@@ -1008,6 +1030,7 @@ final class Engine {
         m.host = host;
         m.port = port;
         m.tunnel = 0;
+        sure = m;
         prefs.edit().putString("mac", m.write()).apply();
         moved();
     }
@@ -1047,7 +1070,7 @@ final class Engine {
             trying = false;
         }
         triedAt = System.nanoTime() + 50_000_000_000L;
-        if (mac == m && overBlue()) n.call("POST", "/api/link", new JSONObject().put("failed", true));
+        if (mac == m) n.call("POST", "/api/link", new JSONObject().put("failed", true));
     }
 
     private boolean join(Mac m, JSONObject o) throws InterruptedException {
@@ -1865,16 +1888,24 @@ final class Engine {
         if (s.isEmpty()) return;
         pool.execute(() -> {
             try {
-                for (int i = 0; i < 100 && !on; i++) Thread.sleep(100);
-                Net n = net;
-                if (n == null || !on) {
-                    say(Them() + " is out of reach. The text was not sent.");
-                    return;
+                JSONObject o = new JSONObject().put("text", s).put("id", Net.hex(ByteBuffer.allocate(8).putLong(new SecureRandom().nextLong()).array()));
+                for (long end = System.nanoTime() + 15_000_000_000L; ; ) {
+                    Net n = net;
+                    try {
+                        if (n != null && on) {
+                            Net.Reply r = n.call("POST", "/api/text", o);
+                            say(r.code == 204 ? "Text sent to " + them() : r.text);
+                            return;
+                        }
+                    } catch (IOException e) {
+                        // the two are just changing over to another way
+                    }
+                    if (System.nanoTime() > end) break;
+                    Thread.sleep(300);
                 }
-                Net.Reply r = n.call("POST", "/api/text", new JSONObject().put("text", s));
-                say(r.code == 204 ? "Text sent to " + them() : r.text);
-            } catch (IOException | JSONException e) {
-                say(Them() + " did not answer. The text was not sent.");
+                say(Them() + " is out of reach. The text was not sent.");
+            } catch (JSONException e) {
+                Log.w("Hop", e);
             } catch (InterruptedException ignored) {
                 // shutting down
             }

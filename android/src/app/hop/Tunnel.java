@@ -176,6 +176,10 @@ final class Tunnel {
                 s.setSendBufferSize(WINDOW);
                 Pipe p;
                 synchronized (pipes) {
+                    if (closed) { // it came in at the last moment, and would wait for an answer
+                        quietly(s);
+                        return;
+                    }
                     do last = (last + 1) % 0x7FFF; while (pipes.containsKey(first + last));
                     p = new Pipe(first + last, s);
                     pipes.put(p.id, p);
@@ -195,7 +199,7 @@ final class Tunnel {
         Socket s = new Socket();
         Pipe p = new Pipe(id, s);
         synchronized (pipes) {
-            if ((id ^ first) < 0x8000 || pipes.size() > 60) return;
+            if (closed || (id ^ first) < 0x8000 || pipes.size() > 60) return;
             pipes.put(id, p);
         }
         start("hop-up", () -> {

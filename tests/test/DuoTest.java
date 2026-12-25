@@ -93,7 +93,7 @@ public class DuoTest {
     ActivityController<MainActivity> c; MainActivity a; Engine e; View d; Sky sky;
 
     void phone(String name, boolean radio, boolean welcome) throws Exception {
-        System.clearProperty("https.proxyHost"); System.clearProperty("http.proxyHost"); ShadowLog.stream = new PrintStream(new FileOutputStream(new File(W, "android.log")), true);
+        System.clearProperty("https.proxyHost"); System.clearProperty("http.proxyHost"); ShadowLog.stream = new PrintStream(new FileOutputStream(new File(W, "android.log")), true); ShadowLog.setTimeSupplier(() -> new java.text.SimpleDateFormat("mm:ss.SSS ").format(new Date()));
         Robolectric.buildContentProvider(Media.class).create("media"); ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
         ShadowStatFs.registerStats(Environment.getExternalStorageDirectory().getPath(), 1 << 26, 1 << 25, 1 << 25); mimes();
         android.app.Application app = RuntimeEnvironment.getApplication();
@@ -108,7 +108,7 @@ public class DuoTest {
     /** The other phone: says yes to whoever asks, and does what the test tells it through files. */
     @Test public void friend() throws Exception {
         phone("Asha’s Pixel", !flag("noradio"), false); flag("ready", "x");
-        boolean shown = false, off = false, sent = false, dropped = false; String had = "";
+        boolean shown = false, off = false, sent = false; String had = "";
         while (!flag("stop")) {
             shadowOf(Looper.getMainLooper()).idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(20);
             Server.Ask q = e.server.asking();
@@ -117,7 +117,7 @@ public class DuoTest {
             if (flag("askfirst") && !off) { off = true; e.auto(false); }
             if (flag("yes")) { new File(DUO, "yes").delete(); shot(a, "p-offer"); byText(d, "Save").performClick(); }
             if (flag("send") && !sent && e.on) { sent = true; File f = big(new File(Environment.getExternalStorageDirectory(), "answer.pdf"), 900_000); e.sendItems(List.of(Item.of(f, ""))); }
-            if (flag("cut") && !dropped) { dropped = true; sky.cut(); }
+            if (flag("cut")) { new File(DUO, "cut").delete(); sky.cut(); }
             if (flag("snap")) { new File(DUO, "snap").delete(); shot(a, "p-friend"); }
             StringBuilder s = new StringBuilder(); s.append("on=").append(e.on).append(" via=").append(e.via()).append(" peer=").append(e.mac == null ? "" : e.mac.name).append('\n');
             for (Row r : e.rows) s.append(r.label).append(' ').append(r.state).append(' ').append(r.moved).append(' ').append(r.text).append(' ').append(r.from).append('\n');
@@ -158,6 +158,7 @@ public class DuoTest {
         until("waits", 10, () -> !e.ups.isEmpty() && e.ups.get(0).asking); until("shown there", 5, () -> state().contains("secret.pdf offered")); shot(a, "p6-waits"); Thread.sleep(1500); assertFalse(e.ups.isEmpty()); flag("yes", "x");
         until("sent after a yes", 20, () -> e.ups.isEmpty()); String s = line(g, "Download/Hop/"); until("there", 10, () -> state().contains(s));
         // Cancelled in the middle, nothing stays behind.
+        sh("tc qdisc add dev eth0 root tbf rate 300mbit burst 256k latency 50ms");
         File h = big(new File(Environment.getExternalStorageDirectory(), "never.mp4"), 200_000_000); e.sendItems(List.of(Item.of(h, ""))); until("offered", 10, () -> state().contains("never.mp4 offered")); flag("yes", "x");
         until("on its way", 20, () -> e.rows.stream().anyMatch(r -> r.label.equals("never.mp4") && r.moved > 5_000_000)); e.cancel(e.ups.get(0)); until("stopped there", 10, () -> state().contains("never.mp4 cancelled")); assertFalse(state().contains("|never.mp4|"));
     }
@@ -186,5 +187,24 @@ Blue.Line old = e.blue.lines.get(0); flag("cut", "x"); t0 = System.nanoTime(); u
         phone("Ravi’s vivo", true, false); until("friend", 60, () -> flag("ready")); meet(); P2p.refuse = 99;
         File f = big(new File(Environment.getExternalStorageDirectory(), "film.mp4"), 200_000_000); long t0 = System.nanoTime(); e.sendItems(List.of(Item.of(f, "")));
         until("private Wi-Fi", 80, () -> e.via().equals("direct")); System.out.println("on the private Wi-Fi after " + (System.nanoTime() - t0) / 1_000_000 + " ms"); String want = line(f, "Download/Hop/"); until("whole", 40, () -> state().contains(want)); assertTrue(P2p.owner);
+    }
+
+    /** They share a Wi-Fi, but it is a slow one. */
+    @Test public void wifiSlow() throws Exception {
+        phone("Ravi’s vivo", false, false); until("friend", 60, () -> flag("ready")); meet(); assertEquals("wifi", e.via()); String wifi = e.mac.host;
+        shadowOf(((android.net.wifi.WifiManager) a.getSystemService(Context.WIFI_SERVICE)).getConnectionInfo()).setFrequency(2437); assertTrue(e.slowWifi()); e.changed(); shot(a, "r1-slow"); sh("tc qdisc add dev eth0 root tbf rate 40mbit burst 64k latency 50ms");
+        File f = big(new File(Environment.getExternalStorageDirectory(), "film.mp4"), 200_000_000); long t0 = System.nanoTime(); e.sendItems(List.of(Item.of(f, "")));
+        until("private Wi-Fi", 30, () -> e.via().equals("direct")); System.out.println("on the private Wi-Fi after " + (System.nanoTime() - t0) / 1_000_000 + " ms"); String want = line(f, "Download/Hop/"); until("whole", 40, () -> state().contains(want)); System.out.printf("200 MB in %.1f s%n", (System.nanoTime() - t0) / 1e9);
+        until("back on the Wi-Fi", 60, () -> e.on && e.via().equals("wifi") && e.mac.host.equals(wifi)); e.sendText("hello again"); until("text", 10, () -> state().contains("hello again done"));
+    }
+
+    /** Bluetooth breaks again and again. */
+    @Test public void breaks() throws Exception {
+        phone("Ravi’s vivo", true, false); until("friend", 60, () -> flag("ready")); meet(); StringBuilder took = new StringBuilder(); long worst = 0;
+        for (int i = 0; i < 12; i++) {
+            Thread.sleep(300 * i); Blue.Line old = e.blue.lines.get(0); long t0 = System.nanoTime(); flag("cut", "x"); String t = "note " + i;
+            until("a new channel", 60, () -> !e.blue.lines.isEmpty() && e.blue.lines.get(0) != old); e.sendText(t); until("text", 60, () -> state().contains(t + " done")); long ms = (System.nanoTime() - t0) / 1_000_000; worst = Math.max(worst, ms); took.append(ms).append(' ');
+        }
+        System.out.println("a text arrived after a break in ms: " + took); assertTrue(worst < 12000);
     }
 }

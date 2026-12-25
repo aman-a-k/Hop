@@ -67,7 +67,9 @@ final class Join {
                     await(t, c, again, 0, begun, d);
                 }
                 @Override public void onFailure(int why) {
-                    retry(t, c, again, begun, d, "connecting was refused with " + why);
+                    String w = "connecting was refused with " + why;
+                    if (again < 5) retry(t, c, again, begun, d, w);
+                    else end(t, d, w); // the other phone can try it the other way round
                 }
             });
         } catch (RuntimeException e) {
