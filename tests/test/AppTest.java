@@ -39,14 +39,22 @@ public class AppTest {
     public static class Media extends ContentProvider {
         static final Map<Long, File> files = new ConcurrentHashMap<>();
         static final Map<Long, ContentValues> vals = new ConcurrentHashMap<>();
-        static long n = 1;
+        static long n = 1; static volatile int slow; // ms that the phone's own list of files takes for a change
+        static void nap() { if (!quick.get()) try { Thread.sleep(slow); } catch (InterruptedException e) { } }
         public boolean onCreate() { return true; }
         public synchronized Uri insert(Uri u, ContentValues v) {
+            nap();
             long id = n++;
             files.put(id, new File(W, "media" + id)); vals.put(id, new ContentValues(v));
             return ContentUris.withAppendedId(u, id);
         }
-        public int update(Uri u, ContentValues v, String s, String[] a) { vals.get(ContentUris.parseId(u)).putAll(v); return 1; }
+        /** Android makes all of these in one go, which takes about as long as one. */
+        public ContentProviderResult[] applyBatch(ArrayList<ContentProviderOperation> all) throws OperationApplicationException {
+            nap(); batches++; ContentProviderResult[] out = new ContentProviderResult[all.size()]; quick.set(true);
+            try { for (int i = 0; i < out.length; i++) out[i] = all.get(i).apply(this, out, i); } finally { quick.set(false); } return out;
+        }
+        static volatile int batches; static final ThreadLocal<Boolean> quick = ThreadLocal.withInitial(() -> false);
+        public int update(Uri u, ContentValues v, String s, String[] a) { nap(); vals.get(ContentUris.parseId(u)).putAll(v); return 1; }
         public int delete(Uri u, String s, String[] a) { long i = ContentUris.parseId(u); vals.remove(i); File f = files.remove(i); if (f != null) f.delete(); return 1; }
         public String getType(Uri u) { return vals.get(ContentUris.parseId(u)).getAsString("mime_type"); }
         public Cursor query(Uri u, String[] c, String s, String[] a, String o) {
@@ -120,6 +128,14 @@ public class AppTest {
     static byte[] sha(File f) throws Exception { java.security.MessageDigest d = java.security.MessageDigest.getInstance("SHA-256"); try (InputStream in = new FileInputStream(f)) { byte[] b = new byte[1 << 20]; for (int n; (n = in.read(b)) > 0; ) d.update(b, 0, n); } return d.digest(); }
     static File big(File f, long n) throws Exception { f.getParentFile().mkdirs(); Random r = new Random(n); byte[] b = new byte[1 << 20]; try (FileOutputStream o = new FileOutputStream(f)) { for (long i = n; i > 0; i -= b.length) { r.nextBytes(b); o.write(b, 0, (int) Math.min(b.length, i)); } } return f; }
 
+    /** As after the first start, where Hop has explained itself. */
+    static void welcomed() { RuntimeEnvironment.getApplication().getSharedPreferences("hop", 0).edit().putBoolean("welcomed", true).commit(); }
+    /** Picks a way in Settings, How to connect. */
+    static void way(MainActivity a, String label) throws Exception {
+        java.lang.reflect.Method m = MainActivity.class.getDeclaredMethod("connection"); m.setAccessible(true); m.invoke(a);
+        android.app.Dialog w = ShadowDialog.getLatestDialog(); byText(w.getWindow().getDecorView(), label).performClick(); w.dismiss();
+    }
+
     @After public void stop() { if (hop != null) hop.destroyForcibly(); }
 
     @Test public void everything() throws Exception {
@@ -128,7 +144,7 @@ public class AppTest {
         Robolectric.buildContentProvider(Media.class).create("media");
         ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
         ShadowStatFs.registerStats(Environment.getExternalStorageDirectory().getPath(), 1 << 26, 1 << 25, 1 << 25);
-        Application2.name();
+        Application2.name(); welcomed();
         mimes();
         startMac();
         ActivityController<MainActivity> ac = Robolectric.buildActivity(MainActivity.class).setup();
@@ -264,11 +280,11 @@ public class AppTest {
     }
     static JSONObject farMac() throws Exception { String s = far("GET", "/api/events?cid=test", null); s = s.substring(s.indexOf("data: ") + 6); return new JSONObject(s.substring(0, s.indexOf('\n'))); }
 
-    /** How much of a fast link Hop uses. The Mac is on another network, behind a link with a delay. */
-    @Test public void fast() throws Exception {
+    /** The app connected to a Mac on another network, behind a link with a delay. */
+    Engine linked() throws Exception {
         System.clearProperty("https.proxyHost"); System.clearProperty("http.proxyHost"); ShadowLog.stream = new PrintStream(new FileOutputStream(new File(W, "android.log")));
         Robolectric.buildContentProvider(Media.class).create("media"); ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED); ShadowStatFs.registerStats(Environment.getExternalStorageDirectory().getPath(), 1 << 26, 1 << 25, 1 << 25);
-        Application2.name(); mimes();
+        Application2.name(); welcomed(); mimes();
         hop = new ProcessBuilder("nsenter", "--net=/run/netns/home", System.getProperty("hop"), "-serve", "-data", W + "/cfg", "-save", W + "/in").redirectErrorStream(true).redirectOutput(new File(W, "hop.log")).start();
         Thread.sleep(1500); JSONObject c = new JSONObject(new String(Files.readAllBytes(W.toPath().resolve("cfg/config.json")))); admin = c.getString("admin"); port = c.getInt("port");
         MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get(); Engine e = Engine.get(a);
@@ -276,6 +292,12 @@ public class AppTest {
         until("asked", 5, () -> { try { return farMac().getJSONArray("asks").length() > 0; } catch (Exception x) { return false; } });
         far("POST", "/api/ask/" + farMac().getJSONArray("asks").getJSONObject(0).getString("rid") + "/allow", ""); Thread.sleep(1200);
         byText(a.getWindow().getDecorView(), "The numbers match").performClick(); until("connected", 10, () -> e.on);
+        return e;
+    }
+
+    /** How much of a fast link Hop uses. The Mac is on another network, behind a link with a delay. */
+    @Test public void fast() throws Exception {
+        Engine e = linked();
         long n = Long.getLong("bytes", 400_000_000L);
         File f = big(new File(Environment.getExternalStorageDirectory(), "film.mp4"), n); long t0 = System.nanoTime();
         e.sendItems(List.of(Item.of(f, ""))); until("sent", 200, () -> e.ups.isEmpty());
@@ -284,6 +306,23 @@ public class AppTest {
         until("coming", 10, () -> !e.downs.isEmpty()); until("saved", 200, () -> e.downs.isEmpty());
         System.out.printf("down %.1f MB/s%n", n * 1000. / (System.nanoTime() - t0));
         for (long id : Media.vals.keySet()) assertArrayEquals(sha(g), sha(Media.files.get(id)));
+    }
+
+    /** A folder with many small files, both ways, over the same link. Saving a file takes a moment on a real phone, so also here. */
+    @Test public void many() throws Exception {
+        Engine e = linked(); Media.slow = 5; int n = Integer.getInteger("files", 1500), each = 60_000;
+        File up = new File(Environment.getExternalStorageDirectory(), "Trip"), down = new File(W, "out/Back"); List<Item> it = new ArrayList<>(); Random r = new Random(5); down.mkdirs(); up.mkdirs();
+        for (int i = 0; i < n; i++) { byte[] b = new byte[each / 2 + r.nextInt(each)]; r.nextBytes(b); String s = String.format("%04d.jpg", i); Files.write(new File(up, s).toPath(), b); Files.write(new File(down, s).toPath(), b); it.add(Item.of(new File(up, s), "Trip/" + s)); }
+        Files.write(new File(down, "empty.txt").toPath(), new byte[0]); big(new File(down, "clip.mp4"), 30_000_000);
+        long size = 0; for (Item i : it) size += i.size;
+        long t0 = System.nanoTime(); e.sendItems(it); until("sent", 200, () -> e.ups.isEmpty());
+        System.out.printf("%d files up %.1f MB/s%n", n, size * 1000. / (System.nanoTime() - t0)); assertEquals(n, new File(W, "in/Trip").list().length);
+        t0 = System.nanoTime(); far("POST", "/api/paths", new JSONObject().put("Paths", new JSONArray().put(down.getPath())).toString());
+        until("coming", 10, () -> !e.downs.isEmpty()); if (Boolean.getBoolean("cuts")) for (int i = 0; i < 4 && !e.downs.isEmpty(); i++) { Thread.sleep(500); ((Net) DuoTest.get(e, "net")).cut(); } until("saved", 300, () -> e.downs.isEmpty()); // -Dcuts=true breaks every connection a few times
+        System.out.printf("%d files down %.1f MB/s%n", n, (size + 30e6) * 1000. / (System.nanoTime() - t0));
+        assertEquals(n + 2, Media.vals.size());
+        for (long id : Media.vals.keySet()) { assertEquals("Download/Hop/Back/", Media.vals.get(id).getAsString("relative_path")); assertArrayEquals(sha(new File(down, Media.vals.get(id).getAsString("_display_name"))), sha(Media.files.get(id))); }
+        until("the Mac knows", 5, () -> { try { return farMac().getJSONArray("items").getJSONObject(0).getString("state").equals("done"); } catch (Exception x) { return false; } });
     }
 
     /** The radio: whoever connects to this port is the Mac's Bluetooth, and gets through while Hop announces itself. */
@@ -295,7 +334,7 @@ public class AppTest {
             if (off || server == null || field("voice") == null) { s.getOutputStream().write(255); s.close(); continue; }
             s.getOutputStream().write((Boolean) field("ask") ? 1 : 0); now = s; s.setTcpNoDelay(true); s.setReceiveBufferSize(16384);
             // The simulated radio passes bytes on in small bits with long pauses, so it is only used once.
-            if (n++ > 0) { new Thread(() -> { try { blue.carry(s.getInputStream(), s.getOutputStream(), s); } catch (IOException e) { e.printStackTrace(); } }).start(); continue; }
+            if (n++ > 0) { new Thread(() -> { try { blue.carry(s.getInputStream(), s.getOutputStream(), s, false); } catch (IOException e) { e.printStackTrace(); } }).start(); continue; }
             android.bluetooth.BluetoothSocket b = ((ShadowBluetoothServerSocket) org.robolectric.shadow.api.Shadow.extract(server)).deviceConnected(android.bluetooth.BluetoothAdapter.getDefaultAdapter().getRemoteDevice("AA:BB:CC:DD:EE:FF"));
             ShadowBluetoothSocket x = org.robolectric.shadow.api.Shadow.extract(b); pump(s.getInputStream(), x.getInputStreamFeeder(), s, b); pump(x.getOutputStreamSink(), s.getOutputStream(), s, b); } } catch (Exception e) { e.printStackTrace(); } }
         static void pump(InputStream in, OutputStream out, Closeable a, Closeable b) { Thread t = new Thread(() -> { try { byte[] x = new byte[4096]; for (int n; (n = in.read(x)) > 0; ) { out.write(x, 0, n); out.flush(); } } catch (IOException e) { } finally { try { a.close(); out.close(); b.close(); } catch (IOException e) { } } }); t.setDaemon(true); t.start(); }
@@ -311,7 +350,7 @@ public class AppTest {
         android.app.Application app = RuntimeEnvironment.getApplication(); shadowOf(app.getPackageManager()).setSystemFeature(android.content.pm.PackageManager.FEATURE_WIFI_DIRECT, true); shadowOf(app.getPackageManager()).setSystemFeature(android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE, true);
         ((android.net.wifi.WifiManager) app.getSystemService(Context.WIFI_SERVICE)).setWifiEnabled(true); shadowOf(android.bluetooth.BluetoothAdapter.getDefaultAdapter()).setEnabled(true);
         shadowOf(app).grantPermissions(android.Manifest.permission.NEARBY_WIFI_DEVICES);
-        Application2.name(); startMac(); assertEquals(4747, port);
+        Application2.name(); welcomed(); startMac(); assertEquals(4747, port);
         MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get(); Engine e = Engine.get(a); View d = a.getWindow().getDecorView();
         Air air = new Air(e.blue);
         ProcessBuilder pb = new ProcessBuilder("/tmp/bluewin", "-test.run", "TestBlueWindow", "-test.timeout", "10m").redirectErrorStream(true).redirectOutput(new File(W, "window.log")); pb.environment().put("HOP_BLUE", "127.0.0.1:" + air.ss.getLocalPort() + "," + W + "/cfg"); java.lang.Process win = pb.start();
@@ -323,17 +362,17 @@ public class AppTest {
         assertEquals("wifi", e.via()); String wifi = e.mac.host; shot(a, "w1-wifi");
 
         // Chosen on the phone, which first has to be allowed to. The Mac follows.
-        byText(d, "Bluetooth").performClick(); assertEquals("nothing before the permission", "wifi", e.way);
+        way(a, "Bluetooth"); assertEquals("nothing before the permission", "auto", e.way);
         shadowOf(app).grantPermissions(Blue.permissions()); a.onRequestPermissionsResult(7, new String[0], new int[0]);
         long t0 = System.nanoTime(); until("Bluetooth", 20, () -> e.via().equals("blue")); System.out.println("on Bluetooth in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
-        until("the Mac says so", 5, () -> mac("via").equals("blue") && mac("way").equals("blue")); until("text on the phone", 5, () -> says(d, "Connected over Bluetooth")); shot(a, "w2-blue");
+        until("the Mac says so", 5, () -> mac("via").equals("blue") && mac("way").equals("blue")); until("text on the phone", 5, () -> says(d, "Ready, encrypted. Your Mac stays")); shot(a, "w2-blue");
         assertEquals("the address on Wi-Fi is kept", wifi, e.mac.host);
 
         // Files both ways, with the channel breaking in the middle, and a text that does not wait for the file.
         File f = big(new File(Environment.getExternalStorageDirectory(), "photo.jpg"), 1_400_000); t0 = System.nanoTime(); e.sendItems(List.of(Item.of(f, "")));
         until("moving", 15, () -> !e.rows.isEmpty() && e.rows.get(0).moved > 300_000); shot(a, "w3-moving");
         long t1 = System.nanoTime(); e.sendText("quick note"); until("text", 6, () -> e.rows.stream().anyMatch(r -> r.text)); System.out.println("a text in between took " + (System.nanoTime() - t1) / 1_000_000 + " ms");
-        air.cut(); until("noticed", 10, () -> !e.via().equals("blue")); until("back", 20, () -> e.via().equals("blue")); System.out.println("back after a break, at " + e.rows.get(0).moved);
+        Blue.Line old = e.blue.lines.get(0); air.cut(); until("back", 20, () -> !e.blue.lines.isEmpty() && e.blue.lines.get(0) != old && e.via().equals("blue")); System.out.println("back after a break, at " + e.rows.get(0).moved);
         until("sent", 60, () -> e.ups.isEmpty()); System.out.println("1.4 MB took " + (System.nanoTime() - t0) / 1_000_000_000. + " s"); assertArrayEquals(sha(f), sha(new File(W, "in/photo.jpg")));
         File g = big(new File(W, "out/back.pdf"), 700_000); http("POST", "/api/paths", new JSONObject().put("Paths", new JSONArray().put(g.getPath())).toString());
         t0 = System.nanoTime(); until("coming", 10, () -> !e.downs.isEmpty()); until("saved", 60, () -> e.downs.isEmpty()); System.out.println("0.7 MB from the Mac took " + (System.nanoTime() - t0) / 1_000_000_000. + " s"); for (long id : Media.vals.keySet()) assertArrayEquals(sha(g), sha(Media.files.get(id)));
@@ -346,12 +385,12 @@ public class AppTest {
         // No network in common. A tap on the phone is enough, as the Mac already knows it over Bluetooth.
         air.off = true; P2p.sh("sh /tmp/leave-wifi"); java.lang.reflect.Field lf = Engine.class.getDeclaredField("link"); lf.setAccessible(true); ((javax.net.ssl.HttpsURLConnection) lf.get(e)).disconnect();
         until("away", 60, () -> !e.on); shot(a, "w4-away"); Thread.sleep(14000); air.off = false; Thread.sleep(1500); assertFalse("not without being asked", e.on);
-        t0 = System.nanoTime(); byText(d, "Bluetooth").performClick(); shot(a, "w5-looking"); until("found over Bluetooth", 30, () -> e.via().equals("blue")); System.out.println("no shared Wi-Fi: on Bluetooth in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
+        t0 = System.nanoTime(); way(a, "Bluetooth"); shot(a, "w5-looking"); until("found over Bluetooth", 30, () -> e.via().equals("blue")); System.out.println("no shared Wi-Fi: on Bluetooth in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
         until("the Mac agrees", 5, () -> mac("way").equals("blue"));
 
         // From there to a direct link: Bluetooth is how the two agree on it.
-        t0 = System.nanoTime(); byText(d, "Direct").performClick(); try { until("direct", 25, () -> e.via().equals("direct")); } catch (AssertionError x) { fail("via " + e.via() + " way " + e.way + " host " + e.mac.host + " tunnel " + e.mac.tunnel + " direct " + e.direct.state + " " + e.direct.joined + " " + e.direct.error + " on " + e.on + " mac " + mac("via") + mac("way") + P2p.sh("ip addr show; iptables -S INPUT")); } System.out.println("direct in " + (System.nanoTime() - t0) / 1_000_000 + " ms"); shot(a, "w6-direct");
-        until("the Mac says direct", 5, () -> mac("via").equals("direct") && mac("way").equals("direct")); until("Bluetooth is off again", 10, () -> e.blue.port == 0);
+        t0 = System.nanoTime(); way(a, "Direct"); try { until("direct", 25, () -> e.via().equals("direct")); } catch (AssertionError x) { fail("via " + e.via() + " way " + e.way + " host " + e.mac.host + " tunnel " + e.mac.tunnel + " direct " + e.direct.state + " " + e.direct.joined + " " + e.direct.error + " on " + e.on + " mac " + mac("via") + mac("way") + P2p.sh("ip addr show; iptables -S INPUT")); } System.out.println("direct in " + (System.nanoTime() - t0) / 1_000_000 + " ms"); shot(a, "w6-direct");
+        until("the Mac says direct", 5, () -> mac("via").equals("direct") && mac("way").equals("direct")); until("Bluetooth is off again", 10, () -> e.blue.lines.isEmpty());
         } finally { win.destroyForcibly(); P2p.sh("sh /tmp/join-wifi; ip addr flush dev ifb0"); }
     }
 
@@ -363,20 +402,20 @@ public class AppTest {
         android.app.Application app = RuntimeEnvironment.getApplication(); shadowOf(app.getPackageManager()).setSystemFeature(android.content.pm.PackageManager.FEATURE_WIFI_DIRECT, true); shadowOf(app.getPackageManager()).setSystemFeature(android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE, true);
         ((android.net.wifi.WifiManager) app.getSystemService(Context.WIFI_SERVICE)).setWifiEnabled(true); shadowOf(android.bluetooth.BluetoothAdapter.getDefaultAdapter()).setEnabled(true);
         shadowOf(app).grantPermissions(android.Manifest.permission.NEARBY_WIFI_DEVICES);
-        Application2.name(); startMac(); assertEquals(4747, port);
+        Application2.name(); welcomed(); startMac(); assertEquals(4747, port);
         MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get(); Engine e = Engine.get(a); View d = a.getWindow().getDecorView();
         Air air = new Air(e.blue); air.n = 1;
         ProcessBuilder pb = new ProcessBuilder("/tmp/bluewin", "-test.run", "TestBlueWindow", "-test.timeout", "10m").redirectErrorStream(true).redirectOutput(new File(W, "window.log")); pb.environment().put("HOP_BLUE", "127.0.0.1:" + air.ss.getLocalPort() + "," + W + "/cfg"); java.lang.Process win = pb.start();
         try {
-        until("find screen", 5, () -> says(d, "Connect over Bluetooth")); shot(a, "v1-find");
-        byText(d, "Connect over Bluetooth").performClick(); shadowOf(app).grantPermissions(Blue.permissions()); a.onRequestPermissionsResult(7, new String[0], new int[0]); shot(a, "v2-asked");
-        http("POST", "/api/way", "{\"way\":\"blue\"}"); long t0 = System.nanoTime(); until("found", 20, () -> !e.nearby.isEmpty()); System.out.println("found over Bluetooth in " + (System.nanoTime() - t0) / 1_000_000 + " ms"); shot(a, "v3-found");
+        until("find screen", 5, () -> says(d, "Looking for devices")); shot(a, "v1-find");
+        byText(d, "Allow").performClick(); shadowOf(app).grantPermissions(Blue.permissions()); a.onRequestPermissionsResult(8, new String[0], new int[0]); shot(a, "v2-asked");
+        http("POST", "/api/set/blue", "{\"on\":true}"); long t0 = System.nanoTime(); until("found", 20, () -> !e.nearby.isEmpty()); System.out.println("found over Bluetooth in " + (System.nanoTime() - t0) / 1_000_000 + " ms"); shot(a, "v3-found");
         e.pair(e.nearby.get(0)); until("number", 10, () -> e.pairing != null && !e.pairing.number.isEmpty()); assertEquals("the same number", e.pairing.number, mac().getJSONArray("asks").getJSONObject(0).getString("num"));
         http("POST", "/api/ask/" + mac().getJSONArray("asks").getJSONObject(0).getString("rid") + "/allow", ""); Thread.sleep(1500);
         byText(d, "The numbers match").performClick(); until("connected", 15, () -> e.via().equals("blue")); until("the Mac says so", 5, () -> mac("via").equals("blue")); shot(a, "v4-on");
         File f = big(new File(Environment.getExternalStorageDirectory(), "note.pdf"), 300_000); e.sendItems(List.of(Item.of(f, ""))); until("sent", 30, () -> !e.rows.isEmpty() && e.ups.isEmpty()); assertArrayEquals(sha(f), sha(new File(W, "in/note.pdf")));
         // Later the two are on the same Wi-Fi, where they have never met.
-        P2p.sh("sh /tmp/join-wifi"); t0 = System.nanoTime(); byText(d, "Wi-Fi").performClick(); until("on Wi-Fi", 30, () -> e.via().equals("wifi") && mac("via").equals("wifi")); System.out.println("on Wi-Fi in " + (System.nanoTime() - t0) / 1_000_000 + " ms"); assertFalse(e.mac.host.startsWith("127."));
+        P2p.sh("sh /tmp/join-wifi"); t0 = System.nanoTime(); until("on Wi-Fi by itself", 30, () -> e.via().equals("wifi") && mac("via").equals("wifi")); System.out.println("on Wi-Fi in " + (System.nanoTime() - t0) / 1_000_000 + " ms"); assertFalse(e.mac.host.startsWith("127."));
         File g = big(new File(Environment.getExternalStorageDirectory(), "later.pdf"), 3_000_000); e.sendItems(List.of(Item.of(g, ""))); until("sent", 30, () -> e.ups.isEmpty()); assertArrayEquals(sha(g), sha(new File(W, "in/later.pdf"))); shot(a, "v5-wifi");
         } finally { win.destroyForcibly(); P2p.sh("sh /tmp/join-wifi; ip addr flush dev ifb0"); }
     }
@@ -384,7 +423,7 @@ public class AppTest {
     @Test public void slow() throws Exception {
         System.clearProperty("https.proxyHost"); System.clearProperty("http.proxyHost");
         ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
-        Application2.name(); startMac();
+        Application2.name(); welcomed(); startMac();
         MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get(); Engine e = Engine.get(a);
         until("found", 15, () -> !e.nearby.isEmpty()); e.pair(e.nearby.get(0));
         until("number", 10, () -> e.pairing != null && !e.pairing.number.isEmpty());
@@ -433,7 +472,7 @@ public class AppTest {
         ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
         android.app.Application app = RuntimeEnvironment.getApplication(); shadowOf(app.getPackageManager()).setSystemFeature(android.content.pm.PackageManager.FEATURE_WIFI_DIRECT, true);
         ((android.net.wifi.WifiManager) app.getSystemService(Context.WIFI_SERVICE)).setWifiEnabled(true);
-        Application2.name(); startMac(); assertEquals(4747, port);
+        Application2.name(); welcomed(); startMac(); assertEquals(4747, port);
         MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get(); Engine e = Engine.get(a); View d = a.getWindow().getDecorView();
         until("found", 15, () -> !e.nearby.isEmpty()); e.pair(e.nearby.get(0));
         until("number", 10, () -> e.pairing != null && !e.pairing.number.isEmpty());
@@ -448,7 +487,7 @@ public class AppTest {
         String wifi = e.mac.host; P2p.sh("tc qdisc add dev lo root tbf rate 100mbit burst 256k latency 50ms"); P2p.fails = 1;
         File f = big(new File(Environment.getExternalStorageDirectory(), "film.mp4"), 60_000_000); e.sendItems(List.of(Item.of(f, "")));
         until("moving", 15, () -> !e.rows.isEmpty() && e.rows.get(0).moved > 8_000_000);
-        long t0 = System.nanoTime(); byText(d, "Direct").performClick();
+        long t0 = System.nanoTime(); way(a, "Direct");
         try { until("direct", 25, e::overDirect); } catch (AssertionError x) { fail("radio " + e.direct.radioOn() + " state " + e.direct.state + " error " + e.direct.error + " joined " + e.direct.joined + " host " + e.mac.host + " on " + e.on + " fails " + P2p.fails + " next " + shadowOf(app).getNextStartedActivity()); } System.out.println("switched in " + (System.nanoTime() - t0) / 1_000_000 + " ms, at " + e.rows.get(0).moved + ", from " + wifi + " to " + e.mac.host);
         until("shown", 5, () -> e.way.equals("direct")); shot(a, "d3-direct"); assertTrue(mac().getJSONObject("direct").getBoolean("on"));
         until("sent", 60, () -> e.ups.isEmpty()); until("landed", 10, () -> new File(W, "in/film.mp4").exists()); assertArrayEquals(sha(f), sha(new File(W, "in/film.mp4")));

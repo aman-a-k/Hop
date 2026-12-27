@@ -36,6 +36,7 @@ type blueRadio struct {
 // blueTry is one search for the phone, up to the open channel.
 type blueTry struct {
 	id     []byte // the first bytes of this Mac's id
+	fresh  bool   // it knows no phone yet
 	listen *atomic.Bool
 	tell   func(blueNews)
 	done   chan error // one answer
@@ -153,9 +154,9 @@ func bytesOf(d objc.ID) []byte {
 }
 
 // openBlue finds the phone and returns the open channel. It keeps looking until ctx ends.
-func openBlue(ctx context.Context, id string, listen *atomic.Bool, tell func(blueNews)) (io.ReadWriteCloser, error) {
-	mine, _ := hex.DecodeString(id[:min(4, len(id))])
-	t := &blueTry{id: mine, listen: listen, tell: tell, done: make(chan error, 1), begun: time.Now()}
+func openBlue(ctx context.Context, j blueJob, listen *atomic.Bool, tell func(blueNews)) (io.ReadWriteCloser, error) {
+	mine, _ := hex.DecodeString(j.ID[:min(4, len(j.ID))])
+	t := &blueTry{id: mine, fresh: j.New, listen: listen, tell: tell, done: make(chan error, 1), begun: time.Now()}
 	ui.main(func() {
 		air.try = t
 		if air.manager == 0 { // from here on macOS may ask whether Hop may use Bluetooth
@@ -251,12 +252,14 @@ func (a *blueRadio) found(peer, data objc.ID) {
 		b = []byte{0, 0, 0}
 	}
 	if len(b) >= 5 && len(t.id) == 2 && (b[3] != t.id[0] || b[4] != t.id[1]) {
-		return // it belongs to another Mac
+		if b[3] != 0 || b[4] != 0 || t.listen.Load() && !t.fresh {
+			return // it belongs to another Mac, or to none, and this one has its phone
+		}
 	}
-	if t.listen.Load() && b[2] == 0 {
+	if t.listen.Load() && b[2]&1 == 0 {
 		return
 	}
-	t.tell(blueNews{State: "join", Asked: b[2] != 0})
+	t.tell(blueNews{State: "join", Asked: b[2]&1 != 0})
 	t.psm, t.peer = binary.BigEndian.Uint16(b), peer.Send(sel("retain"))
 	a.quiet()
 	peer.Send(sel("setDelegate:"), a.delegate)

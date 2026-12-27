@@ -20,12 +20,13 @@ import java.net.NetworkInterface;
 import java.security.SecureRandom;
 
 /**
- * A private 5 GHz Wi-Fi that this phone makes for the Mac alone, so the two need no network in common.
- * The phone stays on its own Wi-Fi or mobile data meanwhile. To the Mac it looks like any other Wi-Fi.
+ * A private 5 GHz Wi-Fi that this phone makes for the other device alone, so the two need no network in common.
+ * The phone stays on its own Wi-Fi or mobile data meanwhile. To a Mac it looks like any other Wi-Fi. Another phone
+ * joins with Join, and keeps its own Wi-Fi too.
  */
 final class Direct {
     static final int OFF = 0, STARTING = 1, UP = 2;
-    private static final String PREFIX = "192.168.49."; // what Android uses for such a network, unless that range is taken
+    static final String PREFIX = "192.168.49."; // what Android uses for such a network, unless that range is taken
 
     private final Context ctx;
     private final Runnable changed;
@@ -113,9 +114,13 @@ final class Direct {
      * that are shared with radar, as phones may not start a network there.
      */
     private int beside() {
-        String s = Net.radio(ctx);
-        int mhz = s.isEmpty() ? 0 : Integer.parseInt(s.substring(0, s.indexOf(',')));
-        return mhz >= 5180 && mhz <= 5240 || mhz >= 5745 && mhz <= 5825 ? mhz : WifiP2pConfig.GROUP_OWNER_BAND_5GHZ;
+        int mhz = Net.mhz(ctx);
+        return free(mhz) ? mhz : WifiP2pConfig.GROUP_OWNER_BAND_5GHZ;
+    }
+
+    /** A 5 GHz channel on which a phone may start a network. */
+    static boolean free(int mhz) {
+        return mhz >= 5180 && mhz <= 5240 || mhz >= 5745 && mhz <= 5825;
     }
 
     /** Where is a band, or a channel in MHz. */

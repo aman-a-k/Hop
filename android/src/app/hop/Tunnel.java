@@ -24,6 +24,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * Both sides send frames: a byte for the kind, two for the connection it belongs to, two for the length, then that many
  * bytes. Each side may only have so much of a connection on its way at a time, which keeps a big file from getting
  * in the way of everything else on a slow channel. The Mac's half is tunnel.go.
+ *
+ * Between two phones both ends are this class, and both open connections. The one that made the channel numbers its own
+ * from 0x8000, so that they never meet.
  */
 final class Tunnel {
     private static final int OPEN = 1, DATA = 2, END = 3, DROP = 4, ROOM = 5;
@@ -33,6 +36,8 @@ final class Tunnel {
     private final OutputStream out;
     private final Closeable line;
     private final Runnable ended;
+    private final java.util.function.IntSupplier home; // where this phone answers what the other side opens, or 0
+    private final int first;
     private final ServerSocket door;
     private final ReentrantLock send = new ReentrantLock(true); // fair, so connections take turns
     private final Map<Integer, Pipe> pipes = new HashMap<>();
@@ -131,7 +136,9 @@ final class Tunnel {
         }
     }
 
-    Tunnel(InputStream in, OutputStream out, Closeable line, Runnable ended) throws IOException {
+    Tunnel(InputStream in, OutputStream out, Closeable line, boolean made, java.util.function.IntSupplier home, Runnable ended) throws IOException {
+        first = made ? 0x8000 : 1;
+        this.home = home;
         this.in = new DataInputStream(new BufferedInputStream(in, 16 << 10));
         this.out = out;
         this.line = line;
@@ -169,8 +176,12 @@ final class Tunnel {
                 s.setSendBufferSize(WINDOW);
                 Pipe p;
                 synchronized (pipes) {
-                    do last = last % 0xFFFF + 1; while (pipes.containsKey(last));
-                    p = new Pipe(last, s);
+                    if (closed) { // it came in at the last moment, and would wait for an answer
+                        quietly(s);
+                        return;
+                    }
+                    do last = (last + 1) % 0x7FFF; while (pipes.containsKey(first + last));
+                    p = new Pipe(first + last, s);
                     pipes.put(p.id, p);
                 }
                 write(OPEN, p.id, new byte[0], 0);
@@ -182,6 +193,31 @@ final class Tunnel {
         }
     }
 
+    /** The other phone wants to talk to Hop here. */
+    private void opened(int id) throws IOException {
+        int to = home.getAsInt();
+        Socket s = new Socket();
+        Pipe p = new Pipe(id, s);
+        synchronized (pipes) {
+            if (closed || (id ^ first) < 0x8000 || pipes.size() > 60) return;
+            pipes.put(id, p);
+        }
+        start("hop-up", () -> {
+            try {
+                if (to == 0) throw new IOException("nobody is home");
+                s.setReceiveBufferSize(WINDOW);
+                s.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), to), 5000);
+                s.setTcpNoDelay(true);
+                s.setSendBufferSize(WINDOW);
+            } catch (IOException e) {
+                p.drop(true);
+                return;
+            }
+            start("hop-down", p::down);
+            p.up();
+        });
+    }
+
     private void read() {
         try {
             while (true) {
@@ -189,6 +225,10 @@ final class Tunnel {
                 if (kind < OPEN || kind > ROOM || n > MOST) throw new IOException("that is not Hop");
                 byte[] b = new byte[n];
                 in.readFully(b);
+                if (kind == OPEN) {
+                    opened(id);
+                    continue;
+                }
                 Pipe p;
                 synchronized (pipes) {
                     p = pipes.get(id);

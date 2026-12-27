@@ -9,5 +9,5 @@ android_resource_apk=$PWD/$A/out/base.apk
 android_custom_package=app.hop
 EOP
 javac -nowarn -Xlint:-options -cp "$CP" -d cls $(find stub test -name '*.java') 2>&1 | grep -v 'Picked up\|^Note'
-java --add-opens java.base/java.io=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED -Drobolectric.offline=true -Drobolectric.dependency.dir=$PWD/deps -Dwork=$PWD/w -Dhop=/tmp/hoplinux -Dip=$(hostname -i | cut -d' ' -f1) -Dshots=$PWD/shots \
+java --add-opens java.base/java.io=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.net=ALL-UNNAMED -Drobolectric.offline=true -Drobolectric.dependency.dir=$PWD/deps -Dwork=$PWD/w -Dhop=/tmp/hoplinux -Dip=$(hostname -i | cut -d' ' -f1) -Dshots=$PWD/shots \
  -cp "cls:$CP" org.junit.runner.JUnitCore ${1:-app.hop.AppTest} 2>&1 | grep -v 'Picked up' | cut -c1-400 | grep -v '^\s*at \(org.junit\|java.base\|org.robolectric\|jdk\)' | head -${2:-60}

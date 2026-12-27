@@ -61,6 +61,8 @@ type Batch struct {
 	Local bool   // files are read from disk, no window needed
 	Text  string // a note or link instead of files
 	Thumb []byte
+	Guest string // the guest it comes from or goes to, see guest.go
+	From  string // and their name
 
 	began time.Time
 	took  time.Duration
@@ -247,14 +249,17 @@ func freeSpace(dir string) int64 {
 
 // ---------- phone to Mac ----------
 
+type upFile struct {
+	Name  string `json:"name"`
+	Rel   string `json:"rel"` // set by the app when a whole folder is sent: folder/sub/name
+	Size  int64  `json:"size"`
+	Mtime int64  `json:"mtime"`
+}
+
 type upReq struct {
-	Files []struct {
-		Name  string `json:"name"`
-		Rel   string `json:"rel"` // set by the app when a whole folder is sent: folder/sub/name
-		Size  int64  `json:"size"`
-		Mtime int64  `json:"mtime"`
-	} `json:"files"`
-	Thumb string `json:"thumb"`
+	Files []upFile `json:"files"`
+	Thumb string   `json:"thumb"`
+	From  string   `json:"from"` // the name of a guest
 }
 
 func (h *Hub) upStart(w http.ResponseWriter, r *http.Request) {
@@ -262,64 +267,22 @@ func (h *Hub) upStart(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &q) {
 		return
 	}
-	if len(q.Files) == 0 || len(q.Files) > 20000 {
-		http.Error(w, "Pick between 1 and 20,000 files.", 400)
-		return
-	}
-	if err := os.MkdirAll(h.saveDir, 0o755); err != nil {
-		http.Error(w, "The Mac could not open its Downloads folder. Allow Hop in System Settings, Privacy & Security, Files and Folders.", 500)
-		return
+	guest, from := "", ""
+	if !h.isPhone(r) && h.isGuest(r) {
+		if guest, from = nearGuest, oneLine(q.From, 40); from == "" {
+			from = "Someone"
+		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	b := h.findResumable(&q)
-	if b == nil {
-		b = &Batch{ID: randHex(8), Dir: "mac", State: "moving", At: time.Now(), lastMove: time.Now(), Thumb: readThumb(q.Thumb)}
-		b.ctx, b.stop = context.WithCancel(context.Background())
-		var reserved int64
-		for _, o := range h.batches {
-			if o.Dir == "mac" && o.live() {
-				reserved += o.Size - o.moved()
-			}
-		}
-		free := freeSpace(h.saveDir)
-		for _, f := range q.Files {
-			if f.Size < 0 || f.Size > 1<<50 {
-				http.Error(w, "One of those files has a size Hop cannot handle.", http.StatusInsufficientStorage)
-				return
-			}
-			b.Size += f.Size
-		}
-		if b.Size > free-reserved-(500<<20) {
-			http.Error(w, fmt.Sprintf("Your Mac needs %s but has only %s free. Free up space and try again.", human(b.Size), human(free)), http.StatusInsufficientStorage)
-			return
-		}
-		for _, f := range q.Files {
-			b.Files = append(b.Files, &File{ID: randHex(8), Name: safeName(f.Name), Rel: safeRel(f.Rel), Size: f.Size, Mtime: f.Mtime,
-				have: make([]bool, (f.Size+chunkSize-1)/chunkSize), prog: map[int]int64{}})
-		}
-		b.Label = b.Files[0].Name
-		if top, _, ok := strings.Cut(b.Files[0].Rel, "/"); ok {
-			b.Label = top
-			b.Zip = !slices.ContainsFunc(b.Files, func(f *File) bool { return !strings.HasPrefix(f.Rel, top+"/") })
-		}
-		h.already(b)
-		h.batches = append(h.batches, b)
+	if guest != "" && !h.guests.open && !h.guestsHere() {
+		http.Error(w, "The code is closed.", http.StatusForbidden)
+		return
 	}
-	b.State, b.lastMove = "moving", time.Now()
-	if b.filesDone() == len(b.Files) {
-		b.State = "done"
-		b.mark()
-	}
-	for _, f := range b.Files {
-		if f.Size == 0 && !f.Done {
-			if err := h.openPart(f); err == nil {
-				err = h.finish(b, f)
-				if err != nil {
-					b.State, b.Err = "failed", err.Error()
-				}
-			}
-		}
+	b, status, why := h.newBatch(&q, guest, from)
+	if why != "" {
+		http.Error(w, why, status)
+		return
 	}
 	h.dirty = true
 	type out struct {
@@ -340,11 +303,73 @@ func (h *Hub) upStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"id": b.ID, "chunk": chunkSize, "pack": packLimit, "files": res})
 }
 
+// newBatch gets ready for files that are about to arrive, or finds the ones that were interrupted. It says why not, with
+// a status for the web, when there is no room for them. The caller holds the lock.
+func (h *Hub) newBatch(q *upReq, guest, from string) (*Batch, int, string) {
+	if len(q.Files) == 0 || len(q.Files) > 20000 {
+		return nil, 400, "Pick between 1 and 20,000 files."
+	}
+	if err := os.MkdirAll(h.saveDir, 0o755); err != nil {
+		return nil, 500, "The Mac could not open its Downloads folder. Allow Hop in System Settings, Privacy & Security, Files and Folders."
+	}
+	b := h.findResumable(q, guest)
+	if b == nil {
+		b = &Batch{ID: randHex(8), Dir: "mac", State: "moving", At: time.Now(), lastMove: time.Now(), Thumb: readThumb(q.Thumb), Guest: guest, From: from}
+		b.ctx, b.stop = context.WithCancel(context.Background())
+		var reserved int64
+		for _, o := range h.batches {
+			if o.Dir == "mac" && o.live() {
+				reserved += o.Size - o.moved()
+			}
+		}
+		free := freeSpace(h.saveDir)
+		for _, f := range q.Files {
+			if f.Size < 0 || f.Size > 1<<50 {
+				return nil, http.StatusInsufficientStorage, "One of those files has a size Hop cannot handle."
+			}
+			b.Size += f.Size
+		}
+		if b.Size > free-reserved-(500<<20) {
+			return nil, http.StatusInsufficientStorage, fmt.Sprintf("Your Mac needs %s but has only %s free. Free up space and try again.", human(b.Size), human(free))
+		}
+		for _, f := range q.Files {
+			b.Files = append(b.Files, &File{ID: randHex(8), Name: safeName(f.Name), Rel: safeRel(f.Rel), Size: f.Size, Mtime: f.Mtime,
+				have: make([]bool, (f.Size+chunkSize-1)/chunkSize), prog: map[int]int64{}})
+		}
+		b.Label = b.Files[0].Name
+		if top, _, ok := strings.Cut(b.Files[0].Rel, "/"); ok {
+			b.Label = top
+			b.Zip = !slices.ContainsFunc(b.Files, func(f *File) bool { return !strings.HasPrefix(f.Rel, top+"/") })
+		}
+		if guest == "" { // a guest could otherwise find out what is in the folder
+			h.already(b)
+		}
+		h.batches = append(h.batches, b)
+	}
+	b.State, b.lastMove = "moving", time.Now()
+	if b.filesDone() == len(b.Files) {
+		b.State = "done"
+		b.mark()
+	}
+	for _, f := range b.Files {
+		if f.Size == 0 && !f.Done {
+			if err := h.openPart(f); err == nil {
+				err = h.finish(b, f)
+				if err != nil {
+					b.State, b.Err = "failed", err.Error()
+				}
+			}
+		}
+	}
+	h.dirty = true
+	return b, 0, ""
+}
+
 // Picking the same files again continues where an interrupted transfer stopped.
-func (h *Hub) findResumable(q *upReq) *Batch {
+func (h *Hub) findResumable(q *upReq, guest string) *Batch {
 next:
 	for _, b := range h.batches {
-		if b.Dir != "mac" || b.State != "paused" || len(b.Files) != len(q.Files) {
+		if b.Dir != "mac" || b.State != "paused" || b.Guest != guest || len(b.Files) != len(q.Files) {
 			continue
 		}
 		for i, f := range b.Files {
@@ -415,9 +440,13 @@ func (h *Hub) finish(b *Batch, f *File) error {
 	f.final, f.Done, f.moved = p, true, f.Size
 	if b.filesDone() == len(b.Files) {
 		b.State = "done"
-		msg := filepath.Base(p) + " arrived from your phone"
+		from := "your phone"
+		if b.From != "" {
+			from = b.From
+		}
+		msg := filepath.Base(p) + " arrived from " + from
 		if len(b.Files) > 1 {
-			msg = fmt.Sprintf("%d files arrived from your phone", len(b.Files))
+			msg = fmt.Sprintf("%d files arrived from %s", len(b.Files), from)
 		}
 		h.notify(msg)
 		log.Print("received ", b.report())
@@ -496,7 +525,9 @@ func (h *Hub) upChunk(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "This transfer was cancelled.", http.StatusGone)
 				return
 			}
-			h.dataAt = time.Now()
+			if b.Guest == "" {
+				h.dataAt = time.Now()
+			}
 			if !f.have[idx] && f.turn[idx] == turn {
 				f.prog[idx] = n
 				f.recount()
@@ -672,6 +703,7 @@ func (h *Hub) cleanParts(b *Batch) {
 
 type offerReq struct {
 	CID     string `json:"cid"`
+	To      string `json:"to"` // a guest, or nobody for the phone
 	Batches []struct {
 		ID    string  `json:"id"`
 		Zip   bool    `json:"zip"`
@@ -716,6 +748,10 @@ func (h *Hub) offer(w http.ResponseWriter, r *http.Request) {
 			b.Size += f.Size
 			b.Files = append(b.Files, f)
 		}
+		if q.To != "" && !h.guestTo(b, q.To) {
+			http.Error(w, "They are no longer here. Let them scan the code again.", http.StatusGone)
+			return
+		}
 		h.batches = append(h.batches, b)
 	}
 	h.dirty = true
@@ -723,10 +759,11 @@ func (h *Hub) offer(w http.ResponseWriter, r *http.Request) {
 }
 
 type pull struct {
-	ID    string `json:"rid"`
-	File  string `json:"file"`
-	Start int64  `json:"start"`
-	End   int64  `json:"end"`
+	ID    string   `json:"rid"`
+	File  string   `json:"file"`
+	Files []string `json:"files,omitempty"` // several whole files, one after the other
+	Start int64    `json:"start"`
+	End   int64    `json:"end"`
 	body  chan io.Reader
 	done  chan struct{}
 }
@@ -742,7 +779,44 @@ func (c counter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// stream asks the Mac window for bytes [start,end) of f and copies them to dst.
+// ask gets the bytes that p names from the Mac window. done has to be called when they are no longer needed.
+func (h *Hub) ask(ctx context.Context, b *Batch, p *pull) (src io.Reader, done func(), err error) {
+	p.ID, p.body, p.done = randHex(8), make(chan io.Reader), make(chan struct{})
+	h.mu.Lock()
+	win := h.windows[b.Owner]
+	if win == nil {
+		h.mu.Unlock()
+		return nil, nil, errors.New("the Hop window on the Mac was closed")
+	}
+	h.pulls[p.ID] = p
+	h.mu.Unlock()
+	done = func() {
+		h.mu.Lock()
+		delete(h.pulls, p.ID)
+		h.mu.Unlock()
+		close(p.done)
+	}
+	t := time.NewTimer(20 * time.Second)
+	defer t.Stop()
+	select {
+	case win.pulls <- p:
+		select {
+		case src = <-p.body:
+			return src, done, nil
+		case <-t.C:
+		case <-ctx.Done():
+		}
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	done()
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	return nil, nil, errors.New("the Hop window on the Mac is not answering")
+}
+
+// stream copies bytes [start,end) of f to dst.
 func (h *Hub) stream(ctx context.Context, b *Batch, f *File, start, end int64, dst io.Writer) error {
 	if start >= end {
 		return nil
@@ -758,38 +832,11 @@ func (h *Hub) stream(ctx context.Context, b *Batch, f *File, start, end int64, d
 		}
 		return h.pump(ctx, b, f, start, end, fd, dst)
 	}
-	p := &pull{ID: randHex(8), File: f.ID, Start: start, End: end, body: make(chan io.Reader), done: make(chan struct{})}
-	h.mu.Lock()
-	win := h.windows[b.Owner]
-	if win == nil {
-		h.mu.Unlock()
-		return errors.New("the Hop window on the Mac was closed")
+	src, done, err := h.ask(ctx, b, &pull{File: f.ID, Start: start, End: end})
+	if err != nil {
+		return err
 	}
-	h.pulls[p.ID] = p
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.pulls, p.ID)
-		h.mu.Unlock()
-		close(p.done)
-	}()
-	t := time.NewTimer(20 * time.Second)
-	defer t.Stop()
-	select {
-	case win.pulls <- p:
-	case <-t.C:
-		return errors.New("the Hop window on the Mac is not answering")
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	var src io.Reader
-	select {
-	case src = <-p.body:
-	case <-t.C:
-		return errors.New("the Hop window on the Mac is not answering")
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	defer done()
 	return h.pump(ctx, b, f, start, end, src, dst)
 }
 
@@ -818,7 +865,7 @@ func (h *Hub) pump(ctx context.Context, b *Batch, f *File, start, end int64, src
 			}
 		}()
 	}
-	n, err := io.CopyBuffer(cw, io.LimitReader(src, end-start), make([]byte, 1<<20))
+	n, err := io.CopyBuffer(cw, io.LimitReader(src, end-start), make([]byte, min(1<<20, end-start)))
 	if err == nil && n < end-start {
 		err = io.ErrUnexpectedEOF
 	}
@@ -892,7 +939,7 @@ func disposition(name string) string {
 func (h *Hub) get(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	b, f := h.find(r.PathValue("batch"), r.PathValue("file"))
-	if b == nil || b.Dir != "phone" || !(b.live() || b.State == "done") || b.Text != "" || b.past || (!b.Local && h.windows[b.Owner] == nil) {
+	if b == nil || b.Dir != "phone" || b.Guest != "" || !(b.live() || b.State == "done") || b.Text != "" || b.past || (!b.Local && h.windows[b.Owner] == nil) {
 		h.mu.Unlock()
 		http.Error(w, "This file is no longer offered. Send it again from the Mac.", http.StatusGone)
 		return
@@ -972,6 +1019,88 @@ func (h *Hub) get(w http.ResponseWriter, r *http.Request) {
 		b.State = "done"
 	}
 	h.mu.Unlock()
+}
+
+// getPack answers with many small files at once, as upPack takes them: each as its place in the list, its size, then
+// its bytes. One request per file would spend most of its time waiting.
+func (h *Hub) getPack(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	b, _ := h.find(r.PathValue("batch"), "")
+	if b == nil || b.Dir != "phone" || !(b.live() || b.State == "done") || b.Text != "" || b.past || b.Guest != "" || (!b.Local && h.windows[b.Owner] == nil) {
+		h.mu.Unlock()
+		http.Error(w, "This file is no longer offered. Send it again from the Mac.", http.StatusGone)
+		return
+	}
+	b.used(r)
+	h.mu.Unlock()
+	var files []*File
+	var at []uint32
+	var ids []string
+	var size int64
+	for _, s := range strings.Split(r.URL.Query().Get("files"), ",") {
+		i, err := strconv.Atoi(s)
+		if err != nil || i < 0 || i >= len(b.Files) || b.Files[i].Size > packLimit || len(files) >= 500 {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		f := b.Files[i]
+		files, at, size = append(files, f), append(at, uint32(i)), size+8+f.Size
+		if f.Size > 0 {
+			ids = append(ids, f.ID)
+		}
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(b.ctx, cancel)()
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	dst := deadlineWriter{w, http.NewResponseController(w)}
+
+	err := func() error {
+		var src io.Reader
+		if !b.Local && len(ids) > 0 { // the window hands over all of them in one go
+			body, done, err := h.ask(ctx, b, &pull{Files: ids})
+			if err != nil {
+				return err
+			}
+			defer done()
+			src = body
+		}
+		for i, f := range files {
+			if _, err := dst.Write(binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, at[i]), uint32(f.Size))); err != nil {
+				return err
+			}
+			var err error
+			if f.Size == 0 {
+				continue
+			} else if b.Local {
+				err = h.stream(ctx, b, f, 0, f.Size, dst)
+			} else {
+				err = h.pump(ctx, b, f, 0, f.Size, src, dst)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}()
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.dirty = true
+	for _, f := range files {
+		f.Done = f.Done || f.moved == f.Size && (f.Size > 0 || err == nil)
+	}
+	if err != nil {
+		if b.live() {
+			b.State = "paused"
+		}
+		panic(http.ErrAbortHandler) // so that the phone does not take a part for the whole
+	}
+	if b.live() && b.filesDone() == len(b.Files) {
+		b.State = "done"
+	}
 }
 
 func (h *Hub) writeZip(ctx context.Context, b *Batch, dst io.Writer) error {

@@ -31,18 +31,41 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * The phone's side of Bluetooth: it announces itself while Hop is open, and Hop on the Mac opens a channel to it.
- * Nothing has to be paired in the system's settings, because what goes through the channel is encrypted by Hop itself.
+ * Bluetooth: the phone announces itself while Hop is open, and Hop on the Mac or on another phone opens a channel to it.
+ * How this phone finds another one is in Air. Nothing has to be paired in the system's settings, because what goes
+ * through the channel is encrypted by Hop itself.
  */
 final class Blue {
     static final UUID HOP = UUID.fromString("7e0a4f50-3d1c-4b8e-9a56-48f0c2d1b747"), DOOR = UUID.fromString("7e0a4f51-3d1c-4b8e-9a56-48f0c2d1b747");
 
     interface Watcher {
-        /** A way to the Mac is there, at this port on the phone. Zero means that it ended. */
-        void tunnel(int port);
+        /** A channel is open. Who is at the other side is not known yet. */
+        void open(Line l);
+        void ended(Line l);
+    }
+
+    /** One open channel. A connection to its port on this phone comes out at the other side. */
+    static final class Line {
+        private Tunnel t;
+        int port;
+        final boolean made; // opened by this phone
+        volatile String id = ""; // who is at the other side, once that is known
+        volatile boolean phone;
+        volatile long used = System.nanoTime();
+        private volatile boolean over;
+
+        private Line(boolean made) {
+            this.made = made;
+        }
+
+        void close() {
+            t.close();
+        }
     }
 
     private final Context ctx;
@@ -51,15 +74,20 @@ final class Blue {
     private BluetoothServerSocket server;
     private BluetoothGattServer gatt;
     private BluetoothGatt pace;
+    private boolean rush = true;
     private AdvertiseCallback voice;
-    private Tunnel tunnel;
-    private boolean want, ask;
+    final List<Line> lines = new CopyOnWriteArrayList<>();
+    private final java.util.function.IntSupplier home;
+    private final byte[] me;
+    private boolean want, ask, calm, looks;
     private byte[] says = {};
-    volatile int port;
     volatile String error = "";
 
-    Blue(Context c, Watcher w, Runnable changed) {
+    /** Me is this phone's own id, and home where it answers other phones. */
+    Blue(Context c, String me, java.util.function.IntSupplier home, Watcher w, Runnable changed) {
         ctx = c;
+        this.me = Net.unhex(me.substring(0, 8));
+        this.home = home;
         watcher = w;
         this.changed = changed;
         c.registerReceiver(new BroadcastReceiver() {
@@ -71,10 +99,10 @@ final class Blue {
     }
 
     static String[] permissions() {
-        return Build.VERSION.SDK_INT >= 31 ? new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE} : new String[0];
+        return Build.VERSION.SDK_INT >= 31 ? new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_SCAN} : new String[0];
     }
 
-    private BluetoothAdapter adapter() {
+    BluetoothAdapter adapter() {
         BluetoothManager m = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
         return m == null ? null : m.getAdapter();
     }
@@ -94,26 +122,35 @@ final class Blue {
     }
 
     /**
-     * Whether the Mac may find this phone now. With "asks" the person chose Bluetooth here, so the Mac should come
-     * without a click there. The first part of the Mac's id keeps other Macs with Hop away.
+     * Whether others may find this phone now. With "asks" the Mac should come without a click there, because Hop is
+     * open here and there is no other way to it. The first part of the Mac's id keeps other Macs with Hop away. Calm
+     * saves power, for when Hop is only waiting in the background. "looks" tells other phones that this one is looking
+     * for them too, so that only one of the two opens a channel.
      */
-    synchronized void open(boolean yes, boolean asks, String mac) {
-        byte[] s = mac.length() < 4 ? new byte[0] : Net.unhex(mac.substring(0, 4));
+    synchronized void open(boolean yes, boolean asks, boolean calm, boolean looks, String mac) {
+        byte[] s = mac.length() < 4 ? new byte[2] : Net.unhex(mac.substring(0, 4));
         boolean started = server != null || !error.isEmpty(), same = want == yes && (started || !yes);
-        if (same && ask == asks && Arrays.equals(s, says)) return;
+        if (same && ask == asks && this.calm == calm && this.looks == looks && Arrays.equals(s, says)) return;
         want = yes;
         ask = asks;
+        this.calm = calm;
+        this.looks = looks;
         says = s;
         if (!yes) {
             error = "";
-            shut();
+            shut(false); // another phone's channel stays, to go on with when the faster way ends
         } else if (server == null) begin();
-        else if (tunnel == null) announce();
+        else if (!macHere()) announce();
+    }
+
+    private boolean macHere() {
+        for (Line l : lines) if (!l.phone && !l.id.isEmpty()) return true;
+        return false;
     }
 
     private synchronized void again() {
         if (!want) return;
-        shut();
+        shut(true);
         begin();
     }
 
@@ -139,7 +176,7 @@ final class Blue {
 
     private void fail(Exception e) {
         Log.w("Hop", "bluetooth", e);
-        shut();
+        shut(true);
         error = "Bluetooth did not start. Turn it off and on, then try again.";
         changed.run();
     }
@@ -174,14 +211,11 @@ final class Blue {
             return;
         }
         int psm = server.getPsm();
-        byte[] b = new byte[3 + says.length];
-        b[0] = (byte) (psm >> 8);
-        b[1] = (byte) psm;
-        b[2] = (byte) (ask ? 1 : 0);
-        System.arraycopy(says, 0, b, 3, says.length);
+        // 13 bytes are all that fits: where the channel is, whether this phone asks for its Mac and looks for phones, which Mac that is, and who this is.
+        byte[] b = java.nio.ByteBuffer.allocate(9).putShort((short) psm).put((byte) ((ask ? 1 : 0) | (looks ? 2 : 0))).put(says).put(me).array();
         ParcelUuid id = new ParcelUuid(HOP);
         AdvertiseSettings set = new AdvertiseSettings.Builder().setConnectable(true).setTimeout(0).setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-                .setAdvertiseMode(ask ? AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY : AdvertiseSettings.ADVERTISE_MODE_BALANCED).build();
+                .setAdvertiseMode(calm ? AdvertiseSettings.ADVERTISE_MODE_LOW_POWER : ask ? AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY : AdvertiseSettings.ADVERTISE_MODE_BALANCED).build();
         voice = new AdvertiseCallback() {
             @Override public void onStartFailure(int why) {
                 Log.i("Hop", "bluetooth: announcing failed, " + why);
@@ -208,14 +242,14 @@ final class Blue {
         try {
             while (true) {
                 BluetoothSocket b = s.accept();
-                carry(b.getInputStream(), b.getOutputStream(), b);
+                carry(b.getInputStream(), b.getOutputStream(), b, false);
                 hurry(b.getRemoteDevice());
             }
         } catch (IOException | RuntimeException e) {
             Log.i("Hop", "bluetooth: " + e);
             synchronized (this) {
                 if (server == s) { // nobody closed it on purpose
-                    shut();
+                    shut(true);
                     if (want && radioOn()) error = "Bluetooth stopped on this phone. Turn it off and on.";
                     changed.run();
                 }
@@ -224,7 +258,7 @@ final class Blue {
     }
 
     /** Asks for short pauses between packets, which is what makes Bluetooth faster. */
-    private synchronized void hurry(BluetoothDevice d) {
+    synchronized void hurry(BluetoothDevice d) {
         try {
             if (pace != null) pace.close();
             pace = d.connectGatt(ctx, false, new BluetoothGattCallback() {
@@ -244,34 +278,58 @@ final class Blue {
         }
     }
 
-    /** Runs a tunnel over a channel to the Mac. A new one takes the place of an older one. */
-    void carry(InputStream in, OutputStream out, Closeable line) throws IOException {
-        Tunnel old, t;
-        synchronized (this) {
-            old = tunnel;
-            tunnel = null;
+    /** While something faster is in use, the channel only has to stay open, and leaves the air to the other one. */
+    synchronized void rush(boolean yes) {
+        if (yes == rush) return;
+        rush = yes;
+        try {
+            if (pace != null) pace.requestConnectionPriority(yes ? BluetoothGatt.CONNECTION_PRIORITY_HIGH : BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER);
+        } catch (RuntimeException e) {
+            Log.i("Hop", "bluetooth: " + e);
         }
-        if (old != null) old.close();
-        Tunnel[] me = {null};
-        t = me[0] = new Tunnel(in, out, line, () -> over(me));
-        synchronized (this) {
-            tunnel = t;
-            port = t.port();
-            quiet();
-        }
-        Log.i("Hop", "bluetooth: the Mac is here");
-        watcher.tunnel(t.port());
-        if (t.closed()) over(me); // it broke before anyone listened
     }
 
-    private void over(Tunnel[] t) {
+    /** Runs a tunnel over an open channel. */
+    Line carry(InputStream in, OutputStream out, Closeable line, boolean made) throws IOException {
+        Line l = new Line(made);
         synchronized (this) {
-            if (t[0] == null || tunnel != t[0]) return;
-            tunnel = null;
-            port = 0;
-            if (pace != null) pace.close();
-            pace = null;
-            if (want && server != null) {
+            l.t = new Tunnel(in, out, line, made, home, () -> over(l));
+            l.port = l.t.port();
+            lines.add(l);
+        }
+        Log.i("Hop", "bluetooth: a channel is open");
+        watcher.open(l);
+        if (l.t.closed()) over(l); // it broke before anyone listened
+        return l;
+    }
+
+    /** Someone is known to be at the other side now. One Mac is enough, but other phones may still come. */
+    synchronized void known(Line l, String id, boolean phone) {
+        l.phone = phone;
+        l.id = id;
+        if (phone) return;
+        for (Line x : lines) if (x != l && !x.phone && !x.id.isEmpty()) x.close();
+        quiet();
+    }
+
+    boolean gone(Line l) {
+        return l.over;
+    }
+
+    Line to(String id) {
+        for (Line l : lines) if (l.id.equals(id) && !l.over) return l;
+        return null;
+    }
+
+    private void over(Line l) {
+        synchronized (this) {
+            if (l.over || !lines.remove(l)) return;
+            l.over = true;
+            if (lines.isEmpty() && pace != null) {
+                pace.close();
+                pace = null;
+            }
+            if (want && server != null && !macHere()) {
                 try {
                     announce();
                 } catch (RuntimeException e) {
@@ -279,20 +337,16 @@ final class Blue {
                 }
             }
         }
-        Log.i("Hop", "bluetooth: the channel ended");
-        watcher.tunnel(0);
+        Log.i("Hop", "bluetooth: a channel ended");
+        watcher.ended(l);
     }
 
-    /** Ends the channel, because another Mac is at the other side or it went silent. */
-    void hangUp() {
-        Tunnel t;
-        synchronized (this) {
-            t = tunnel;
-        }
-        if (t != null) t.close();
+    /** Ends the channel to someone, because it went silent. */
+    void hangUp(String id) {
+        for (Line l : lines) if (l.id.equals(id)) l.close();
     }
 
-    private void shut() {
+    private void shut(boolean all) {
         quiet();
         BluetoothServerSocket s = server;
         server = null;
@@ -303,7 +357,6 @@ final class Blue {
             Log.i("Hop", "bluetooth: " + e);
         }
         gatt = null;
-        Tunnel t = tunnel;
-        if (t != null) new Thread(t::close).start(); // it reports back, which must not happen in here
+        for (Line l : lines) if (all || !l.phone) new Thread(l::close).start(); // it reports back, which must not happen in here
     }
 }

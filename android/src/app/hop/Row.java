@@ -6,12 +6,15 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 
-/** One transfer, as the Mac reports it. */
+/** One transfer, as the other device reports it, or one that comes in from another phone. */
 final class Row {
     String id, dir, label, state, err, pic, link;
     boolean zip, text;
     int count, done;
-    long size, moved;
+    String from = ""; // the phone that sent it, when it did not come from the Mac
+    boolean here; // it comes in through this phone's own door
+    byte[] photo;
+    long size, moved, at;
     double speed, took;
 
     static List<Row> read(JSONArray a) {
@@ -34,6 +37,7 @@ final class Row {
             r.moved = o.optLong("moved");
             r.speed = o.optDouble("speed", 0);
             r.took = o.optDouble("took", 0);
+            r.at = o.optLong("at");
             out.add(r);
         }
         return out;
@@ -43,6 +47,7 @@ final class Row {
         return state.equals("offered") || state.equals("moving") || state.equals("paused");
     }
 
+    /** Whether this phone is the one that sends. */
     boolean toMac() {
         return dir.equals("mac");
     }

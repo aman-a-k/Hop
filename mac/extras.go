@@ -108,6 +108,16 @@ func (h *Hub) set(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "That setting could not be saved: "+err.Error(), 500)
 			return
 		}
+	case "blue": // from now on Hop may use Bluetooth, and macOS asks once whether that is all right
+		h.mu.Lock()
+		h.cfg.Blue = true
+		err := h.cfg.save()
+		h.wakeBlue()
+		h.mu.Unlock()
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
 	case "folder":
 		if runtime.GOOS != "darwin" {
 			http.Error(w, "Choosing a folder needs a Mac.", http.StatusNotImplemented)
@@ -211,6 +221,7 @@ type past struct {
 	Took  float64   `json:"took"`
 	Path  string    `json:"path,omitempty"` // the last file saved on this Mac
 	First string    `json:"first,omitempty"`
+	From  string    `json:"from,omitempty"` // a guest's name
 }
 
 // saveHistory remembers finished file transfers, so the list survives a restart. Texts are not kept.
@@ -225,7 +236,7 @@ func (h *Hub) saveHistory() {
 			if n == 0 {
 				n = len(b.Files)
 			}
-			ps = append(ps, past{b.ID, b.Dir, b.Label, b.Zip, n, b.Size, b.At, b.took.Seconds(), b.Files[len(b.Files)-1].final, b.Files[0].final})
+			ps = append(ps, past{b.ID, b.Dir, b.Label, b.Zip, n, b.Size, b.At, b.took.Seconds(), b.Files[len(b.Files)-1].final, b.Files[0].final, b.From})
 		}
 	}
 	ps = ps[max(0, len(ps)-40):]
@@ -262,8 +273,12 @@ func (h *Hub) loadHistory(p string) {
 		if x.Path != x.First {
 			fs = append(fs, &File{ID: randHex(8), Name: filepath.Base(x.Path), Done: true, final: x.Path})
 		}
+		guest := ""
+		if x.From != "" {
+			guest = "past"
+		}
 		h.batches = append(h.batches, &Batch{ID: x.ID, Dir: x.Dir, Label: x.Label, Zip: x.Zip, Size: x.Size, State: "done", At: x.At,
-			took: time.Duration(x.Took * float64(time.Second)), stop: func() {}, Files: fs, count: x.Count, past: true})
+			took: time.Duration(x.Took * float64(time.Second)), stop: func() {}, Files: fs, count: x.Count, past: true, Guest: guest, From: x.From})
 	}
 	slices.SortStableFunc(h.batches, func(a, b *Batch) int { return a.At.Compare(b.At) })
 }
