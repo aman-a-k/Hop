@@ -63,7 +63,7 @@ public class DuoTest {
         @Implementation protected void requestGroupInfo(WifiP2pManager.Channel c, WifiP2pManager.GroupInfoListener l) {
             WifiP2pGroup g = null;
             if (owner) try { g = new WifiP2pGroup(); Class<?> k = g.getClass(); java.lang.reflect.Field nf = k.getDeclaredField("mNetworkName"); nf.setAccessible(true); nf.set(g, name);
-                k.getMethod("setIsGroupOwner", boolean.class).invoke(g, true); k.getMethod("setFrequency", int.class).invoke(g, 5180);
+                k.getMethod("setIsGroupOwner", boolean.class).invoke(g, true); k.getMethod("setFrequency", int.class).invoke(g, flag("otherchannel") ? 5745 : 5180);
                 if (flag("joined")) k.getMethod("addClient", String.class).invoke(g, "02:00:00:00:00:17"); } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
             WifiP2pGroup r = g; later(20, () -> l.onGroupInfoAvailable(r));
         }
@@ -117,6 +117,7 @@ public class DuoTest {
             if (flag("askfirst") && !off) { off = true; e.auto(false); }
             if (flag("yes")) { new File(DUO, "yes").delete(); shot(a, "p-offer"); byText(d, "Save").performClick(); }
             if (flag("send") && !sent && e.on) { sent = true; File f = big(new File(Environment.getExternalStorageDirectory(), "answer.pdf"), 900_000); e.sendItems(List.of(Item.of(f, ""))); }
+            if (flag("band")) { new File(DUO, "band").delete(); band(a); }
             if (flag("cut")) { new File(DUO, "cut").delete(); sky.cut(); }
             if (flag("snap")) { new File(DUO, "snap").delete(); shot(a, "p-friend"); }
             StringBuilder s = new StringBuilder(); s.append("on=").append(e.on).append(" via=").append(e.via()).append(" peer=").append(e.mac == null ? "" : e.mac.name).append('\n');
@@ -197,6 +198,26 @@ Blue.Line old = e.blue.lines.get(0); flag("cut", "x"); t0 = System.nanoTime(); u
         until("private Wi-Fi", 30, () -> e.via().equals("direct")); System.out.println("on the private Wi-Fi after " + (System.nanoTime() - t0) / 1_000_000 + " ms"); String want = line(f, "Download/Hop/"); until("whole", 40, () -> state().contains(want)); System.out.printf("200 MB in %.1f s%n", (System.nanoTime() - t0) / 1e9);
         until("back on the Wi-Fi", 60, () -> e.on && e.via().equals("wifi") && e.mac.host.equals(wifi)); e.sendText("hello again"); until("text", 10, () -> state().contains("hello again done"));
     }
+
+    void routed(String p2p, String... flags) throws Exception {
+        for (String x : flags) flag(x, "x");
+        phone("Ravi’s vivo", false, false); until("friend", 60, () -> flag("ready")); band(a); flag("band", "x"); until("band", 10, () -> !flag("band")); meet(); assertEquals("wifi", e.via()); String wifi = e.mac.host;
+        sh("tc qdisc add dev eth0 root tbf rate 240mbit burst 256k latency 30ms; tc qdisc add dev p2p0 root tbf rate " + p2p + " burst 256k latency 30ms"); until("told", 10, () -> { try { return ((Integer) get(e, "theirMhz")) == 5180; } catch (Exception x) { return false; } });
+        File f = big(new File(Environment.getExternalStorageDirectory(), "film.mp4"), 700_000_000); String want = line(f, "Download/Hop/"); long t0 = System.nanoTime(); e.sendItems(List.of(Item.of(f, "")));
+        boolean direct = false; while (!e.ups.isEmpty()) { shadowOf(Looper.getMainLooper()).idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(20); if (!direct && e.via().equals("direct")) { direct = true; System.out.println("without the router after " + (System.nanoTime() - t0) / 1_000_000 + " ms"); } }
+        double s = (System.nanoTime() - t0) / 1e9; System.out.printf("700 MB in %.1f s, %.0f MB/s, ends over %s%n", s, 700 / s, e.via()); until("whole", 20, () -> state().contains(want)); used = direct; seconds = s;
+        until("back on the Wi-Fi", 60, () -> e.on && e.via().equals("wifi") && e.mac.host.equals(wifi)); e.sendText("hello again"); until("text", 10, () -> state().contains("hello again done"));
+    }
+    boolean used; double seconds;
+    static Object get(Object o, String n) throws Exception { java.lang.reflect.Field f = o.getClass().getDeclaredField(n); f.setAccessible(true); return f.get(o); }
+    static void band(Context c) { shadowOf(((android.net.wifi.WifiManager) c.getSystemService(Context.WIFI_SERVICE)).getConnectionInfo()).setFrequency(5180); }
+
+    /** On one fast Wi-Fi: a network of their own spares the air one of the two trips, so a big film goes that way. */
+    @Test public void wifiRouted() throws Exception { routed("480mbit"); assertTrue(used); assertTrue(seconds < 21); }
+    /** That network turns out slower, so it goes back to the Wi-Fi. */
+    @Test public void wifiWorse() throws Exception { routed("120mbit"); assertTrue(used); assertTrue(seconds < 40); }
+    /** The other phone can only make it on another channel, so nothing changes. */
+    @Test public void wifiChannel() throws Exception { routed("480mbit", "otherchannel"); assertFalse(used); }
 
     /** Bluetooth breaks again and again. */
     @Test public void breaks() throws Exception {

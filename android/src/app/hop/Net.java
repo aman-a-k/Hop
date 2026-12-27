@@ -258,6 +258,12 @@ final class Net {
         }
     }
 
+    /** The channel that this phone's Wi-Fi is on, or 0. */
+    static int mhz(Context ctx) {
+        String s = radio(ctx);
+        return s.isEmpty() ? 0 : Integer.parseInt(s.substring(0, s.indexOf(',')));
+    }
+
     /**
      * Android sends traffic over mobile data when a Wi-Fi has no internet, and then a Mac on that Wi-Fi is
      * out of reach. So pick the Wi-Fi by hand. Null means the normal route, which also covers the phone's own hotspot.

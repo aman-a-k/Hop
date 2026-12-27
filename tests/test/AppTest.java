@@ -39,14 +39,22 @@ public class AppTest {
     public static class Media extends ContentProvider {
         static final Map<Long, File> files = new ConcurrentHashMap<>();
         static final Map<Long, ContentValues> vals = new ConcurrentHashMap<>();
-        static long n = 1;
+        static long n = 1; static volatile int slow; // ms that the phone's own list of files takes for a change
+        static void nap() { if (!quick.get()) try { Thread.sleep(slow); } catch (InterruptedException e) { } }
         public boolean onCreate() { return true; }
         public synchronized Uri insert(Uri u, ContentValues v) {
+            nap();
             long id = n++;
             files.put(id, new File(W, "media" + id)); vals.put(id, new ContentValues(v));
             return ContentUris.withAppendedId(u, id);
         }
-        public int update(Uri u, ContentValues v, String s, String[] a) { vals.get(ContentUris.parseId(u)).putAll(v); return 1; }
+        /** Android makes all of these in one go, which takes about as long as one. */
+        public ContentProviderResult[] applyBatch(ArrayList<ContentProviderOperation> all) throws OperationApplicationException {
+            nap(); batches++; ContentProviderResult[] out = new ContentProviderResult[all.size()]; quick.set(true);
+            try { for (int i = 0; i < out.length; i++) out[i] = all.get(i).apply(this, out, i); } finally { quick.set(false); } return out;
+        }
+        static volatile int batches; static final ThreadLocal<Boolean> quick = ThreadLocal.withInitial(() -> false);
+        public int update(Uri u, ContentValues v, String s, String[] a) { nap(); vals.get(ContentUris.parseId(u)).putAll(v); return 1; }
         public int delete(Uri u, String s, String[] a) { long i = ContentUris.parseId(u); vals.remove(i); File f = files.remove(i); if (f != null) f.delete(); return 1; }
         public String getType(Uri u) { return vals.get(ContentUris.parseId(u)).getAsString("mime_type"); }
         public Cursor query(Uri u, String[] c, String s, String[] a, String o) {
@@ -272,8 +280,8 @@ public class AppTest {
     }
     static JSONObject farMac() throws Exception { String s = far("GET", "/api/events?cid=test", null); s = s.substring(s.indexOf("data: ") + 6); return new JSONObject(s.substring(0, s.indexOf('\n'))); }
 
-    /** How much of a fast link Hop uses. The Mac is on another network, behind a link with a delay. */
-    @Test public void fast() throws Exception {
+    /** The app connected to a Mac on another network, behind a link with a delay. */
+    Engine linked() throws Exception {
         System.clearProperty("https.proxyHost"); System.clearProperty("http.proxyHost"); ShadowLog.stream = new PrintStream(new FileOutputStream(new File(W, "android.log")));
         Robolectric.buildContentProvider(Media.class).create("media"); ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED); ShadowStatFs.registerStats(Environment.getExternalStorageDirectory().getPath(), 1 << 26, 1 << 25, 1 << 25);
         Application2.name(); welcomed(); mimes();
@@ -284,6 +292,12 @@ public class AppTest {
         until("asked", 5, () -> { try { return farMac().getJSONArray("asks").length() > 0; } catch (Exception x) { return false; } });
         far("POST", "/api/ask/" + farMac().getJSONArray("asks").getJSONObject(0).getString("rid") + "/allow", ""); Thread.sleep(1200);
         byText(a.getWindow().getDecorView(), "The numbers match").performClick(); until("connected", 10, () -> e.on);
+        return e;
+    }
+
+    /** How much of a fast link Hop uses. The Mac is on another network, behind a link with a delay. */
+    @Test public void fast() throws Exception {
+        Engine e = linked();
         long n = Long.getLong("bytes", 400_000_000L);
         File f = big(new File(Environment.getExternalStorageDirectory(), "film.mp4"), n); long t0 = System.nanoTime();
         e.sendItems(List.of(Item.of(f, ""))); until("sent", 200, () -> e.ups.isEmpty());
@@ -292,6 +306,23 @@ public class AppTest {
         until("coming", 10, () -> !e.downs.isEmpty()); until("saved", 200, () -> e.downs.isEmpty());
         System.out.printf("down %.1f MB/s%n", n * 1000. / (System.nanoTime() - t0));
         for (long id : Media.vals.keySet()) assertArrayEquals(sha(g), sha(Media.files.get(id)));
+    }
+
+    /** A folder with many small files, both ways, over the same link. Saving a file takes a moment on a real phone, so also here. */
+    @Test public void many() throws Exception {
+        Engine e = linked(); Media.slow = 5; int n = Integer.getInteger("files", 1500), each = 60_000;
+        File up = new File(Environment.getExternalStorageDirectory(), "Trip"), down = new File(W, "out/Back"); List<Item> it = new ArrayList<>(); Random r = new Random(5); down.mkdirs(); up.mkdirs();
+        for (int i = 0; i < n; i++) { byte[] b = new byte[each / 2 + r.nextInt(each)]; r.nextBytes(b); String s = String.format("%04d.jpg", i); Files.write(new File(up, s).toPath(), b); Files.write(new File(down, s).toPath(), b); it.add(Item.of(new File(up, s), "Trip/" + s)); }
+        Files.write(new File(down, "empty.txt").toPath(), new byte[0]); big(new File(down, "clip.mp4"), 30_000_000);
+        long size = 0; for (Item i : it) size += i.size;
+        long t0 = System.nanoTime(); e.sendItems(it); until("sent", 200, () -> e.ups.isEmpty());
+        System.out.printf("%d files up %.1f MB/s%n", n, size * 1000. / (System.nanoTime() - t0)); assertEquals(n, new File(W, "in/Trip").list().length);
+        t0 = System.nanoTime(); far("POST", "/api/paths", new JSONObject().put("Paths", new JSONArray().put(down.getPath())).toString());
+        until("coming", 10, () -> !e.downs.isEmpty()); if (Boolean.getBoolean("cuts")) for (int i = 0; i < 4 && !e.downs.isEmpty(); i++) { Thread.sleep(500); ((Net) DuoTest.get(e, "net")).cut(); } until("saved", 300, () -> e.downs.isEmpty()); // -Dcuts=true breaks every connection a few times
+        System.out.printf("%d files down %.1f MB/s%n", n, (size + 30e6) * 1000. / (System.nanoTime() - t0));
+        assertEquals(n + 2, Media.vals.size());
+        for (long id : Media.vals.keySet()) { assertEquals("Download/Hop/Back/", Media.vals.get(id).getAsString("relative_path")); assertArrayEquals(sha(new File(down, Media.vals.get(id).getAsString("_display_name"))), sha(Media.files.get(id))); }
+        until("the Mac knows", 5, () -> { try { return farMac().getJSONArray("items").getJSONObject(0).getString("state").equals("done"); } catch (Exception x) { return false; } });
     }
 
     /** The radio: whoever connects to this port is the Mac's Bluetooth, and gets through while Hop announces itself. */

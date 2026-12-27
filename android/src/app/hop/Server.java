@@ -619,7 +619,7 @@ final class Server {
     private JSONObject state(Guest g) throws JSONException {
         JSONArray a = new JSONArray();
         for (Got x : all()) if (x.guest == g && a.length() < 40) a.put(x.json());
-        return new JSONObject().put("items", a).put("id", eng.id).put("mac", eng.name).put("v", eng.version()).put("way", "auto").put("band", eng.phoneBand());
+        return new JSONObject().put("items", a).put("id", eng.id).put("mac", eng.name).put("v", eng.version()).put("way", "auto").put("band", eng.phoneBand()).put("mhz", Net.mhz(ctx));
     }
 
     /** The same transfers for this phone's own screen. */
@@ -827,10 +827,14 @@ final class Server {
         return null;
     }
 
+    private static String where(Got x, Part p) {
+        return Engine.folder(x.folder || p.rel.indexOf('/') > 0 ? p.rel : "");
+    }
+
     private Saver.Out place(Got x, Part p) throws IOException, Bad {
         synchronized (x) {
             if (!x.live()) throw new Bad(410, "This transfer was cancelled.");
-            if (p.out == null) p.out = eng.saver.create(p.name, Engine.folder(x.folder || p.rel.indexOf('/') > 0 ? p.rel : ""), p.size);
+            if (p.out == null) p.out = eng.saver.create(p.name, where(x, p), p.size);
             return p.out;
         }
     }
@@ -905,36 +909,106 @@ final class Server {
 
     /** Many small files in one request: each comes as its place in the list, its size, then its bytes. */
     private void pack(Call c, Got x) throws IOException, Bad {
-        byte[] b = new byte[PACK];
         DataInputStream head = new DataInputStream(new InputStream() {
             @Override public int read() throws IOException {
                 byte[] one = new byte[1];
                 return c.read(one, 0, 1) < 0 ? -1 : one[0] & 255;
             }
         });
-        while (c.left > 0) {
-            int i = head.readInt(), n = head.readInt();
-            if (!x.live()) throw new Bad(410, "This transfer was cancelled.");
-            if (i < 0 || i >= x.parts.size() || n <= 0 || n > PACK || x.parts.get(i).size != n) throw new Bad(400, "wrong size");
-            if (!c.fill(b, n)) throw new EOFException();
-            Part p = x.parts.get(i);
-            synchronized (x) {
-                if (p.done) continue;
+        // Saved a few at a time, as making and showing a file takes this phone longer than getting a small one.
+        List<Part> some = new ArrayList<>();
+        List<byte[]> bytes = new ArrayList<>();
+        long held = 0;
+        try {
+            while (c.left > 0) {
+                int i = head.readInt(), n = head.readInt();
+                if (!x.live()) throw new Bad(410, "This transfer was cancelled.");
+                if (i < 0 || i >= x.parts.size() || n <= 0 || n > PACK || x.parts.get(i).size != n) throw new Bad(400, "wrong size");
+                byte[] b = new byte[n];
+                for (int at = 0, k; at < n; at += k) {
+                    k = c.read(b, at, Math.min(n - at, 64 << 10));
+                    if (k < 0) throw new EOFException();
+                    held += k;
+                    x.arrived(k);
+                }
+                some.add(x.parts.get(i));
+                bytes.add(b);
+                if (held >= 1 << 20 || some.size() >= 100) {
+                    long h = held;
+                    held = 0;
+                    keep(x, some, bytes, h);
+                }
             }
-            write(x, p, place(x, p), b, n, 0);
-            x.arrived(n);
-            finish(x, p);
+            long h = held;
+            held = 0;
+            keep(x, some, bytes, h);
+        } catch (IOException | Bad e) {
+            x.arrived(-held); // it will come again
+            throw e;
         }
         c.ok();
     }
 
+    /** Saves these files, unless they came another way meanwhile. */
+    private void keep(Got x, List<Part> some, List<byte[]> bytes, long held) throws IOException, Bad {
+        try {
+            List<Part> mine = new ArrayList<>();
+            synchronized (x) {
+                if (!x.live()) throw new Bad(410, "This transfer was cancelled.");
+                List<String> names = new ArrayList<>(), dirs = new ArrayList<>();
+                Set<String> twice = new java.util.HashSet<>();
+                for (Part p : some) {
+                    String dir = where(x, p);
+                    if (p.done || p.out != null || !twice.add((dir + p.name).toLowerCase(Locale.ROOT))) continue;
+                    mine.add(p);
+                    names.add(p.name);
+                    dirs.add(dir);
+                }
+                List<Saver.Out> outs = eng.saver.create(names, dirs);
+                for (int i = 0; i < outs.size(); i++) mine.get(i).out = outs.get(i);
+            }
+            List<Part> ready = new ArrayList<>();
+            for (int i = 0; i < some.size(); i++) {
+                Part p = some.get(i);
+                Saver.Out o;
+                synchronized (x) {
+                    held -= p.size;
+                    if (p.done) { // both tries made it at the same moment
+                        x.arrived(-p.size);
+                        continue;
+                    }
+                    o = place(x, p);
+                }
+                write(x, p, o, bytes.get(i), bytes.get(i).length, 0);
+                ready.add(p);
+            }
+            finish(x, ready);
+        } catch (IOException | Bad e) {
+            x.arrived(-held);
+            throw e;
+        } finally {
+            some.clear();
+            bytes.clear();
+        }
+    }
+
     private void finish(Got x, Part p) throws IOException, Bad {
-        Saver.Out o = place(x, p);
+        place(x, p);
+        finish(x, List.of(p));
+    }
+
+    private void finish(Got x, List<Part> some) {
         synchronized (x) {
-            if (p.done) return;
-            p.uri = o.finish();
-            p.out = null;
-            p.done = true;
+            List<Saver.Out> outs = new ArrayList<>();
+            for (Part p : some) {
+                if (p.done || p.out == null) continue;
+                outs.add(p.out);
+                p.uri = p.out.uri.toString();
+                p.out = null;
+                p.done = true;
+            }
+            if (outs.isEmpty()) return;
+            eng.saver.finish(outs);
             if (x.done() < x.parts.size()) return;
             x.state = "done";
             x.speed = 0;

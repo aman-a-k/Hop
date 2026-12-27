@@ -578,6 +578,7 @@ final class Engine {
         }
         first = false;
         band = o.optInt("band");
+        theirMhz = o.optInt("mhz");
         String next = hope;
         hope = "";
         way = next.isEmpty() ? o.optString("way", "auto") : next;
@@ -746,8 +747,7 @@ final class Engine {
 
     /** What this phone's Wi-Fi is on, in GHz. */
     int phoneBand() {
-        String s = Net.radio(ctx);
-        int mhz = s.isEmpty() ? 0 : Integer.parseInt(s.substring(0, s.indexOf(',')));
+        int mhz = Net.mhz(ctx);
         return mhz > 5900 ? 6 : mhz > 4000 ? 5 : mhz > 0 ? 2 : 0;
     }
 
@@ -934,6 +934,13 @@ final class Engine {
             myTurn = true;
             return o;
         }
+        if (q.optBoolean("drop")) { // it was not faster after all
+            if (lent) {
+                lent = false;
+                direct.stop();
+            }
+            return o;
+        }
         if (trying) return o.put("why", "busy");
         String mine = join.host.isEmpty() ? "" : Join.address();
         if (!mine.isEmpty()) return o.put("up", true).put("at", mine); // the two are on one already
@@ -947,7 +954,7 @@ final class Engine {
         }
         lentAt = System.nanoTime();
         near();
-        return o.put("up", direct.state == Direct.UP).put("name", direct.name).put("pass", direct.pass);
+        return o.put("up", direct.state == Direct.UP).put("name", direct.name).put("pass", direct.pass).put("mhz", direct.mhz);
     }
 
     /** Ends the network that was made for another phone when it is no longer of use. */
@@ -985,27 +992,104 @@ final class Engine {
 
     /** Whether there is enough on its way for a network of its own to pay off. */
     private boolean much() {
+        return ahead() > 40_000_000;
+    }
+
+    /** Bytes that still have to go out. */
+    private long ahead() {
         long n = 0;
         for (Up u : ups) n += u.size;
         for (Row r : rows) if (r.live() && r.toMac()) n -= r.moved;
-        return n > 40_000_000;
+        return n;
+    }
+
+    // Through a router everything goes over the air twice: from one phone to the router, then on to the other. A network
+    // of their own on the same channel saves one of the two, so a big transfer takes about half the time.
+
+    private volatile int theirMhz; // the channel of the other phone's Wi-Fi
+    private long nearSince, nearFrom, notNear = System.nanoTime() - 3600_000_000_000L;
+
+    /** Whether the two are on the same 5 GHz channel, where leaving the router out costs nothing. */
+    private boolean routed(Mac m) {
+        return m != null && m.phone && via().equals("wifi") && theirMhz > 0 && Direct.free(theirMhz) && theirMhz == Net.mhz(ctx)
+                && direct.allowed() && direct.radioOn() && since(notNear) > 600;
+    }
+
+    /** Leaves the router out when what is left takes a while, and goes back to it if that turns out no faster. */
+    private void near(Mac m, Net n) throws IOException, JSONException, InterruptedException {
+        long now = System.nanoTime();
+        if (nearSince == 0 || flows.isEmpty()) {
+            nearSince = now;
+            nearFrom = total;
+            return;
+        }
+        double took = (now - nearSince) / 1e9;
+        if (took < 3) return;
+        double before = (total - nearFrom) / took;
+        nearSince = 0;
+        if (before < 1 || ahead() / before < 12) return;
+        notNear = now; // once per transfer is enough, unless it works
+        String host = m.host;
+        int port = m.port;
+        boolean joined = false;
+        trying = true;
+        try {
+            JSONObject q = new JSONObject(), o = n.call("POST", "/api/link", q).json();
+            for (int i = 0; i < 24 && !o.optBoolean("up") && o.optString("why").isEmpty(); i++) {
+                Thread.sleep(500);
+                o = n.call("POST", "/api/link", q).json();
+            }
+            // On another channel the phones would have to go back and forth between the two networks.
+            if (o.optBoolean("up") && o.optInt("mhz") == theirMhz && busy()) joined = join(m, o);
+        } finally {
+            trying = false;
+        }
+        if (joined) {
+            Thread.sleep(2500); // what waits inside the phone counts as sent, so let that fill up first
+            long from = total, at = System.nanoTime();
+            for (int i = 0; i < 8 && !flows.isEmpty(); i++) Thread.sleep(500);
+            double after = (total - from) * 1e9 / (System.nanoTime() - at);
+            Log.i("Hop", "without the router: " + (long) before + " then " + (long) after + " bytes a second");
+            if (flows.isEmpty() || after > before * .95 || mac != m || !overDirect()) {
+                notNear = now - 3600_000_000_000L;
+                return;
+            }
+            join.stop();
+            go(m, host, port);
+        }
+        Net to = mac == m ? net : null;
+        for (int i = 0; to != null && i < 5; i++) {
+            try {
+                to.call("POST", "/api/link", new JSONObject().put("drop", true));
+                return;
+            } catch (IOException e) { // just changing over
+                Thread.sleep(500);
+                to = net;
+            }
+        }
     }
 
     /**
-     * Looks for something faster while Bluetooth, or a Wi-Fi on the slow band, is all there is. What is on its way
-     * keeps moving meanwhile.
+     * Looks for something faster while Bluetooth, or a Wi-Fi on the slow band or through a router, is all there is. What
+     * is on its way keeps moving meanwhile.
      */
     private void better() {
         while (true) {
             Mac m = mac;
             Net n = net;
             boolean slow = m != null && m.phone && slowWifi() && much();
-            boolean use = m != null && n != null && (overBlue() || slow) && !switching && way.equals("auto") && (visible > 0 || busy());
+            boolean routed = !slow && much() && routed(m);
+            if (!routed) nearSince = 0;
+            boolean use = m != null && n != null && (overBlue() || slow || routed) && !switching && way.equals("auto") && (visible > 0 || busy());
             try {
                 synchronized (minder) {
                     minder.wait(use ? 1000 : visible > 0 || busy() ? 1500 : 3600_000);
                 }
-                if (!use || mac != m || !overBlue() && !slow) continue;
+                if (!use || mac != m || !overBlue() && !slow && !routed) continue;
+                if (routed) {
+                    if (!lent && !ups.isEmpty() && !(server.busy() && id.compareTo(m.id) > 0)) near(m, n);
+                    continue;
+                }
                 if (!slow && since(lookedAt) > 6 && !Net.local().isEmpty()) {
                     lookedAt = System.nanoTime();
                     if (sameNetwork(m)) continue;
@@ -1710,6 +1794,8 @@ final class Engine {
         }
     }
 
+    private volatile long total; // everything sent so far
+
     private boolean forgotten(Net n, String id) {
         for (Row r : rows) if (r.id.equals(id) && !r.live()) return true;
         try {
@@ -1847,7 +1933,9 @@ final class Engine {
                 return;
             }
             long now = System.nanoTime();
-            double speed = sent.getAndSet(0) * 1e9 / (now - then);
+            long some = sent.getAndSet(0);
+            total += some;
+            double speed = some * 1e9 / (now - then);
             then = now;
             Net to = net;
             // About a third of a second's worth may wait inside the phone. Less would leave a fast Wi-Fi idle between two
@@ -1993,17 +2081,44 @@ final class Engine {
             return "Your phone needs " + Ui.size(r.size) + " but has only " + Ui.size(free) + " free.";
         }
         JSONArray fs = j.getJSONArray("files");
-        // Three at a time, so that a folder full of small files does not wait for each one in turn.
+        long small = j.optLong("pack", 0);
+        ConcurrentLinkedQueue<List<Integer>> q = new ConcurrentLinkedQueue<>();
+        List<Integer> pack = new ArrayList<>();
+        Set<String> names = new HashSet<>(); // two with the same name must not be made at the same moment
+        long packed = 0;
+        for (int i = 0; i < fs.length(); i++) {
+            JSONObject f = fs.getJSONObject(i);
+            long size = f.getLong("size");
+            if (f.optBoolean("done")) continue;
+            if (size > small || small == 0) {
+                q.add(List.of(i));
+                continue;
+            }
+            boolean twice = !names.add((place(r, f) + clean(f.getString("name"))).toLowerCase(java.util.Locale.ROOT));
+            if (!pack.isEmpty() && (twice || packed + size > 4 << 20 || pack.size() >= 200)) {
+                q.add(pack);
+                pack = new ArrayList<>();
+                packed = 0;
+            }
+            pack.add(i);
+            packed += size;
+        }
+        if (!pack.isEmpty()) q.add(pack);
+        // A few at a time, so that a folder full of small files does not wait for each one in turn.
         String[] uris = new String[fs.length()];
-        AtomicInteger next = new AtomicInteger(), lost = new AtomicInteger();
+        AtomicInteger lost = new AtomicInteger();
         String[] trouble = {""};
         CountDownLatch all = new CountDownLatch(3);
         for (int w = 0; w < 3; w++) pool.execute(() -> {
             try {
-                for (int i; !d.stop && lost.get() == 0 && (i = next.getAndIncrement()) < fs.length(); ) {
+                for (List<Integer> t; !d.stop && lost.get() == 0 && (t = q.poll()) != null; ) {
+                    if (t.size() > 1) {
+                        if (!pullPack(r, fs, t, uris, d)) lost.incrementAndGet();
+                        continue;
+                    }
+                    int i = t.get(0);
                     JSONObject f = fs.getJSONObject(i);
-                    if (f.optBoolean("done")) continue;
-                    Uri u = pull(r.id, f.getString("id"), clean(f.getString("name")), folder(r.zip ? f.optString("rel") : ""), f.getLong("size"), d, fs.length() == 1 ? 4 : 2);
+                    Uri u = pull(r.id, f.getString("id"), clean(f.getString("name")), place(r, f), f.getLong("size"), d, fs.length() == 1 ? 4 : 2);
                     if (u == null) lost.incrementAndGet();
                     else uris[i] = u.toString();
                 }
@@ -2029,6 +2144,77 @@ final class Engine {
         }
         if (firstUri != null) saved(r.id, firstUri, r.zip ? 2 : n);
         return "";
+    }
+
+    private static String place(Row r, JSONObject f) {
+        return folder(r.zip ? f.optString("rel") : "");
+    }
+
+    /**
+     * Gets many small files with one request, because one each would mostly be waiting for answers. After a break it asks
+     * for those that are still missing. False when the Mac no longer offers them.
+     */
+    private boolean pullPack(Row r, JSONArray fs, List<Integer> which, String[] uris, Down d) throws IOException, JSONException, InterruptedException {
+        List<String> names = new ArrayList<>(), dirs = new ArrayList<>();
+        for (int i : which) {
+            names.add(clean(fs.getJSONObject(i).getString("name")));
+            dirs.add(place(r, fs.getJSONObject(i)));
+        }
+        Map<Integer, Saver.Out> left = new java.util.LinkedHashMap<>();
+        List<Saver.Out> outs = saver.create(names, dirs), got = new ArrayList<>();
+        for (int k = 0; k < which.size(); k++) left.put(which.get(k), outs.get(k));
+        long last = System.nanoTime();
+        byte[] b = new byte[0];
+        try {
+            while (!d.stop && !left.isEmpty()) {
+                Net n = net;
+                if (n == null) return false;
+                StringBuilder ask = new StringBuilder();
+                for (int i : left.keySet()) ask.append(ask.length() == 0 ? "" : ",").append(i);
+                try {
+                    HttpsURLConnection c = n.open("GET", "/get/" + r.id + "/pack?files=" + ask);
+                    int code = c.getResponseCode();
+                    if (code == 410 || code == 403 || code == 400 || code == 404) return false;
+                    if (code != 200) throw new IOException("status " + code);
+                    boolean whole = false;
+                    try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(c.getInputStream(), 1 << 16))) {
+                        while (!left.isEmpty()) {
+                            int i = in.readInt(), size = in.readInt();
+                            Saver.Out o = left.get(i);
+                            if (o == null || size != fs.getJSONObject(i).getLong("size")) throw new IOException("not what was asked for");
+                            if (b.length < size) b = new byte[size];
+                            for (int at = 0, k; at < size; at += k) {
+                                if (d.stop) return true;
+                                k = in.read(b, at, size - at);
+                                if (k < 0) throw new java.io.EOFException();
+                                last = System.nanoTime();
+                            }
+                            try {
+                                o.write(b, size, 0);
+                            } catch (IOException e) {
+                                throw new IllegalStateException("the phone is out of space", e);
+                            }
+                            left.remove(i);
+                            got.add(o);
+                            uris[i] = o.uri.toString();
+                        }
+                        in.read(); // to the very end, so the connection can be used again
+                        whole = true;
+                    } finally {
+                        if (!whole) c.disconnect();
+                    }
+                } catch (IOException e) {
+                    Log.i("Hop", "get: " + e);
+                    if (left.isEmpty()) break;
+                    if (System.nanoTime() - last > 600_000_000_000L) return false;
+                    Thread.sleep(700);
+                }
+            }
+            return true;
+        } finally {
+            for (Saver.Out o : left.values()) o.drop();
+            saver.finish(got); // those that arrived stay, whatever became of the others
+        }
     }
 
     /** Remembers where a transfer was saved, for Open. */
