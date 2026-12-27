@@ -1,0 +1,19 @@
+// The guest screen of the phone app: the online page with a stand-in for the phone's side (HopPhone). A guest sends to it from a browser. node phoneguest.js [folder for pictures]
+const {chromium}=require('playwright');const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('crypto');const web=require('./web.js');
+const T=fs.mkdtempSync(os.tmpdir()+'/pg'),sha=b=>crypto.createHash('sha1').update(b).digest('hex');let bad=0;const ok=(n,y,x='')=>{console.log(y?'ok  ':'FAIL',n,x);if(!y)bad++};
+const make=(n,s)=>{const p=path.join(T,n);fs.writeFileSync(p,crypto.randomBytes(s));return p};
+const fake=()=>{const h=window.held={open:{},done:[],dropped:0,busy:[],shared:null,full:false};let n=0;window.HopPhone={name:()=>'Test phone',why:()=>'the phone is full',
+  open:(name,rel,size)=>{if(h.full)return '';const id='f'+ ++n;h.open[id]={name,rel,size,parts:[]};return id},write:(id,s)=>{if(!h.open[id])return false;h.open[id].parts.push(s);return true},
+  close:id=>{const f=h.open[id];if(!f)return false;delete h.open[id];h.done.push(f);return true},drop:id=>{if(h.open[id])h.dropped++;delete h.open[id]},busy:y=>{h.busy.push(y)},share:u=>{h.shared=u}}};
+(async()=>{const s=await web.start(),b=await chromium.launch();const page=async(u,f,o={})=>{const c=await b.newContext({viewport:{width:393,height:851},...o}),p=await c.newPage();p.on('pageerror',e=>{console.log('ERR',e.message);bad++});if(f)await p.addInitScript(f);await p.goto(s.url+u);return p};
+  const h=await page('/send',fake,{deviceScaleFactor:2});await h.waitForFunction(()=>window.eval('host&&host.url'));const url=await h.evaluate('host.url');if(process.argv[2])await h.screenshot({path:process.argv[2]+'/phone-code.png'});
+  const g=await page('/send'+new URL(url).hash);await g.waitForFunction(()=>window.eval('me.on'),null,{timeout:20000});ok('the guest sees the phone’s name',(await g.textContent('#title')).includes('Test phone'),await g.textContent('#title'));
+  const A=make('film.mov',40e6),B=make('note.txt',1200),E=make('empty.txt',0);let t=Date.now();await g.setInputFiles('#pick',[A,B,E]);await g.waitForFunction(()=>window.eval('me').out[0].state==='done',null,{timeout:60000});
+  const mbs=Math.round(41/((Date.now()-t)/1000));const got=await h.evaluate(()=>held.done.map(f=>({name:f.name,size:f.size,data:f.parts})));
+  ok('the phone saved all three, byte by byte',got.length===3&&got.every(f=>sha(Buffer.concat(f.data.map(x=>Buffer.from(x,'base64'))))===sha(fs.readFileSync(path.join(T,f.name)))),mbs+' MB/s');
+  await h.waitForTimeout(700);const bz=await h.evaluate(()=>held.busy);ok('the phone knew when it was busy',bz.includes(true)&&bz.at(-1)===false);if(process.argv[2])await h.screenshot({path:process.argv[2]+'/phone-got.png'});
+  await h.setInputFiles('#pick',[B]);await g.waitForFunction(()=>[...window.eval('me').in.values()].some(x=>x.state==='done'),null,{timeout:20000});ok('the phone sends back',true);
+  await g.setInputFiles('#pick',[A]);await h.waitForFunction(()=>Object.values(held.open).some(f=>f.parts.length>3));await g.evaluate(()=>{const f=window.eval('me');f.cancel(f.out.at(-1))});await h.waitForFunction(()=>held.dropped===1&&!Object.keys(held.open).length,null,{timeout:10000});ok('a cancelled file is thrown away',true);
+  await h.evaluate(()=>{held.full=true});await g.setInputFiles('#pick',[B]);await h.waitForFunction(()=>document.body.innerText.includes('the phone is full'),null,{timeout:10000}).then(()=>ok('a full phone says so',true),()=>ok('a full phone says so',false));
+  await h.evaluate(()=>{held.full=false;window.eval('host').friends;hopLeave()});await g.waitForFunction(()=>document.querySelector('#title').textContent==='This code is closed',null,{timeout:15000});ok('leaving closes the code',true);
+  await b.close();s.server.close();fs.rmSync(T,{recursive:true});console.log(bad?bad+' failed':'all passed');process.exit(bad?1:0)})().catch(e=>{console.log('ERR',e);process.exit(1)});

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.hop"
-    android:versionCode="30" android:versionName="3.0">
+    android:versionCode="31" android:versionName="3.1">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -46,6 +46,8 @@
     </activity>
     <activity android:name=".BrowseActivity" android:exported="false"
         android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"/>
+    <activity android:name=".GuestActivity" android:exported="false"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"/>
     <service android:name=".HopService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
     <provider android:name=".HopFiles" android:authorities="app.hop.files" android:exported="false" android:grantUriPermissions="true"/>
   </application>

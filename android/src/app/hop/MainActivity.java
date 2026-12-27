@@ -379,6 +379,7 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         tipShown = null;
         page.addView(label("Not showing up?"), ui.wide(22));
         LinearLayout g = ui.group(ui.sheet, 62);
+        g.addView(entry(ui.badge(R.drawable.ic_qr, 0xFFFFB340, 0xFFFF8A00, 32), "They don’t have Hop?", "Show them a code. They send from their browser, also on iPhone and Windows.", this::guest));
         g.addView(entry(ui.badge(R.drawable.ic_mac, 0xFF5CB4FF, 0xFF0A6CFF, 32), "Type the Mac’s address", "Click the Mac at the bottom of Hop to see it", this::typeAddress));
         g.addView(entry(ui.badge(R.drawable.ic_phone, 0xFF5FD9C2, 0xFF12A08C, 32), "Turn on this phone’s hotspot", "Then join it from your Mac. No internet needed.", this::hotspot));
         g.addView(entry(ui.badge(R.drawable.ic_direct, 0xFF8E8AFF, 0xFF5856D6, 32), "Give Hop to another phone", "Sends the app itself, for example with Quick Share", this::share));
@@ -393,7 +394,13 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         top.setMinimumHeight(ui.dp(48));
         top.setPadding(ui.dp(6), 0, 0, 0);
         top.addView(ui.text(s, 32, ui.ink, true), ui.share(0));
+        if (screen.equals("home") || screen.equals("find")) {
+            View q = ui.iconButton(R.drawable.ic_qr, "Code for someone without Hop", this::guest);
+            q.setBackground(ui.press(glass(24), 24));
+            top.addView(q);
+        }
         if (settings != null) {
+            top.addView(new View(this), new LinearLayout.LayoutParams(ui.dp(10), 1));
             View b = ui.iconButton(R.drawable.ic_settings, "Settings", settings);
             b.setBackground(ui.press(glass(24), 24));
             top.addView(b);
@@ -406,6 +413,10 @@ public final class MainActivity extends Activity implements Engine.Watcher {
         android.graphics.drawable.GradientDrawable g = ui.round(ui.dark ? 0x24FFFFFF : 0xC7FFFFFF, r);
         g.setStroke(Math.max(1, ui.dp(.7f)), ui.dark ? 0x2EFFFFFF : 0x14000000);
         return g;
+    }
+
+    private void guest() {
+        startActivity(new Intent(this, GuestActivity.class));
     }
 
     private LinearLayout.LayoutParams inset(float top) {

@@ -47,7 +47,7 @@ function start(name) {
     host = new Peer.Host(s, name, sinks); host.addEventListener('change', draw); code = true;
     const q = qrcode(0, 'M');
     host.url = location.origin + '/send#' + s; q.addData(host.url); q.make(); $('#qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
-    $('#share').textContent = navigator.share && (touch || phone) ? 'Share link' : 'Copy link';
+    $('#share').textContent = phone || navigator.share && touch ? 'Share link' : 'Copy link';
   }
   me?.addEventListener('change', draw); draw();
 }
@@ -140,7 +140,7 @@ $('#files').onclick = () => $('#pick').click(); $('#photos').onclick = () => $('
 for (const i of [$('#pick'), $('#pickp')]) i.onchange = () => { send(i.files); i.value = ''; };
 $('#more').onclick = () => { code = true; draw(); }; $('#back').onclick = () => { code = false; draw(); }; $('#retry').onclick = () => { me.trouble = ''; me.start(); draw(); };
 $('#share').onclick = async () => {
-  if (host.asleep) { host.again(); $('#share').textContent = navigator.share && touch ? 'Share link' : 'Copy link'; return; }
+  if (host.asleep) { host.again(); $('#share').textContent = phone || navigator.share && touch ? 'Share link' : 'Copy link'; return; }
   if (phone) return phone.share(host.url);
   if (navigator.share && touch) { try { await navigator.share({ title: 'Send me files with Hop', url: host.url }); } catch { /* closed again */ } return; }
   try { await navigator.clipboard.writeText(host.url); toast('Link copied'); } catch { toast('Could not copy the link'); }
