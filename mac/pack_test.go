@@ -85,6 +85,17 @@ func TestManyFilesInOneAnswer(t *testing.T) {
 	}
 }
 
+// What is meant for a guest is not for the phone.
+func TestPackLeavesGuestsAlone(t *testing.T) {
+	h, b, s := packHub(t, 5)
+	h.mu.Lock()
+	b.Guest = "someone"
+	h.mu.Unlock()
+	if code, _, _ := getPack(t, s, b, "0"); code != http.StatusGone {
+		t.Errorf("gave %d", code)
+	}
+}
+
 // A file that cannot be read must break the answer, or the phone would take a part for the whole.
 func TestPackBreaksWhenAFileIsGone(t *testing.T) {
 	h, b, s := packHub(t, 5, 6, 7)

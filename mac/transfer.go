@@ -1026,7 +1026,7 @@ func (h *Hub) get(w http.ResponseWriter, r *http.Request) {
 func (h *Hub) getPack(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	b, _ := h.find(r.PathValue("batch"), "")
-	if b == nil || b.Dir != "phone" || !(b.live() || b.State == "done") || b.Text != "" || b.past || (!b.Local && h.windows[b.Owner] == nil) {
+	if b == nil || b.Dir != "phone" || !(b.live() || b.State == "done") || b.Text != "" || b.past || b.Guest != "" || (!b.Local && h.windows[b.Owner] == nil) {
 		h.mu.Unlock()
 		http.Error(w, "This file is no longer offered. Send it again from the Mac.", http.StatusGone)
 		return
