@@ -180,7 +180,7 @@ func (h *Hub) blueMode() string {
 
 // waiting tells whether files are here for a phone that is away.
 func (h *Hub) waiting() bool {
-	return slices.ContainsFunc(h.batches, func(b *Batch) bool { return b.Dir == "phone" && b.live() })
+	return slices.ContainsFunc(h.batches, func(b *Batch) bool { return b.Dir == "phone" && b.Guest == "" && b.live() })
 }
 
 // restBlue lets go of Bluetooth when the phone that asked for it has been gone for a while. The next time it asks again.

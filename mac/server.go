@@ -59,6 +59,7 @@ type Hub struct {
 	bonjour   *exec.Cmd
 	history   string // file that remembers finished transfers
 	saved     string
+	guests    guests
 	direct    direct
 	way       string // auto, or the one way that was chosen: wifi, direct or blue
 	blue      blue
@@ -253,8 +254,20 @@ func (h *Hub) routes() http.Handler {
 	m.HandleFunc("POST /api/wifi", mac(h.wifiDone))
 	m.HandleFunc("POST /api/check", mac(h.check))
 	m.HandleFunc("GET /api/batch/{batch}", phone(h.batchFiles))
-	m.HandleFunc("POST /api/up", phone(h.upStart))
-	m.HandleFunc("PUT /api/up/{batch}/{file}/{n}", phone(h.upChunk))
+	// The phone, or a guest on the page that this Mac hands out itself.
+	some := func(f http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !h.isPhone(r) && h.isGuest(r) {
+				f(w, r)
+				return
+			}
+			phone(f)(w, r)
+		}
+	}
+	h.guestRoutes(m)
+	m.HandleFunc("POST /api/guest/{what}", mac(h.guestAct))
+	m.HandleFunc("POST /api/up", some(h.upStart))
+	m.HandleFunc("PUT /api/up/{batch}/{file}/{n}", some(h.upChunk))
 	m.HandleFunc("PUT /api/pack/{batch}", phone(h.upPack))
 	m.HandleFunc("PUT /api/speed", phone(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 1<<30))
@@ -567,16 +580,21 @@ type view struct {
 	Took  float64 `json:"took,omitempty"`
 	At    int64   `json:"at"`
 	Open  bool    `json:"open,omitempty"` // the Mac can open it directly
+	Guest bool    `json:"guest,omitempty"`
+	From  string  `json:"from,omitempty"` // the name of a guest
 }
 
 func (h *Hub) snapshot(mac bool) []byte {
 	vs := []view{}
 	for i := len(h.batches) - 1; i >= 0 && len(vs) < 60; i-- {
 		b := h.batches[i]
+		if !mac && b.Guest != "" { // the phone has nothing to do with it
+			continue
+		}
 		v := view{ID: b.ID, Dir: b.Dir, Label: b.Label, Zip: b.Zip, Count: max(b.count, len(b.Files)), Done: b.filesDone(), Size: b.Size,
 			Moved: b.moved(), Speed: b.speed, State: b.State, Err: b.Err}
 		v.Text, v.Link, v.Took = b.Text != "", link(b.Text), b.took.Seconds()
-		v.At = b.At.UnixMilli()
+		v.At, v.Guest, v.From = b.At.UnixMilli(), b.Guest != "", b.From
 		v.Open = mac && b.Dir == "mac" && b.State == "done" && v.Count == 1 && b.Files[0].final != "" && openable(b.Files[0].final)
 		if b.Thumb != nil {
 			v.Pic = "/api/thumb/" + b.ID
@@ -595,6 +613,7 @@ func (h *Hub) snapshot(mac bool) []byte {
 	if mac {
 		s["direct"] = h.directState()
 		s["blue"] = h.blue.now
+		s["guest"] = h.guestState()
 		s["bluetooth"] = h.cfg.Blue
 		s["via"] = h.via()
 		s["pband"] = bandOf(h.phoneWifi)

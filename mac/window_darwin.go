@@ -93,6 +93,7 @@ func runWindow(cfg *Config, ensure func() (*Config, error)) error {
 		{Cmd: sel("hopDirect:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.page("direct") }},
 		{Cmd: sel("hopBluetooth:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.page("blue") }},
 		{Cmd: sel("hopConnect:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.page("connect") }},
+		{Cmd: sel("hopGuest:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.page("guest") }},
 		{Cmd: sel("hopSettings:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.page("settings") }},
 		{Cmd: sel("hopClear:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.page("clear") }},
 		{Cmd: sel("hopFolder:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) { ui.page("folder") }},
@@ -270,6 +271,7 @@ type tool struct{ name, title, symbol, action string }
 var tools = []tool{
 	{"files", "Send Files", "plus", "hopFiles:"},
 	{"text", "Send Text", "text.bubble", "hopText:"},
+	{"guest", "Guest Code", "qrcode", "hopGuest:"},
 	{"settings", "Settings", "gearshape", "hopSettings:"},
 }
 
@@ -403,6 +405,7 @@ func (u *window) menus() {
 		item{"Hide Hop", "hide:", "h", 0}, item{"Hide Others", "hideOtherApplications:", "h", cmd | option}, item{"Show All", "unhideAllApplications:", "", 0}, item{},
 		item{"Quit Hop", "terminate:", "q", 0})
 	add("File", item{"Send Files…", "hopFiles:", "o", 0}, item{"Send Text…", "hopText:", "t", 0}, item{"Send with Bluetooth File Exchange…", "hopExchange:", "", 0}, item{},
+		item{"Let Someone Send to You…", "hopGuest:", "g", 0}, item{},
 		item{"Show Received Files", "hopFolder:", "l", cmd | option}, item{"Clear Recents", "hopClear:", "", 0}, item{},
 		item{"Close Window", "performClose:", "w", 0})
 	add("Edit", item{"Undo", "undo:", "z", 0}, item{"Redo", "redo:", "z", cmd | shift}, item{},

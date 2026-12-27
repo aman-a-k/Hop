@@ -38,7 +38,7 @@ import (
 	"time"
 )
 
-const version = "3.0"
+const version = "3.1"
 const firstPort = 4747
 
 type Config struct {
