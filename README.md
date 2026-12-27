@@ -32,6 +32,10 @@ Hop starts with whatever is there and moves to something faster while the files 
 - Not in the list (some college and office Wi-Fi hides devices from each other): turn on Bluetooth on both, or choose "Type the Mac's address" in the app. If that gets no answer either, use the hotspot.
 - To remove a device: Settings, Your devices on the phone. "Disconnect all" in the Mac settings makes every phone ask again.
 
+## Online, between any two devices
+
+https://hop-mac-android.vercel.app/send works in the browser on iPhone, Android, Mac and Windows. One device shows a QR code, the other scans it, and both can send. The files go straight from one to the other over an encrypted link. The website (`website`, on Vercel) only passes on two short notes with which the two find each other, locked with a key that is in the QR code. Both need internet for that. Networks that block direct links between devices are the one thing that stops it: then use the same Wi-Fi or a hotspot.
+
 ## Use
 
 - From the phone: Photos, Files or Text in the app, or Share, then Hop, in any other app. With more than one device around, Hop asks which one. On the Mac files land in `Downloads`, or another folder you choose in Settings. On a phone they are in Downloads, in the Hop folder.

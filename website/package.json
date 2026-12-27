@@ -1,0 +1,6 @@
+{
+  "name": "hop-website",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@vercel/functions": "^4.0.8" }
+}
