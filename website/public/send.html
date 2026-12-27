@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hop: send files with a QR code</title>
+<meta name="description" content="Scan a code and send files straight from one device to the other. Nothing to install, no account.">
+<meta property="og:title" content="Send files with Hop">
+<meta property="og:description" content="Open the link, choose files, done. They go straight to the other device.">
+<meta name="theme-color" content="#0f6df0">
+<link rel="icon" href="/img/icon.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="stylesheet" href="/app/send.css">
+</head>
+<body>
+<svg id="rings" viewBox="0 0 2400 1200" aria-hidden="true"><circle cx="1200" cy="1200" r="260" opacity=".34"/><circle cx="1200" cy="1200" r="440" opacity=".28"/><circle cx="1200" cy="1200" r="620" opacity=".22"/><circle cx="1200" cy="1200" r="800" opacity=".16"/><circle cx="1200" cy="1200" r="980" opacity=".11"/><circle cx="1200" cy="1200" r="1160" opacity=".07"/></svg>
+<header>
+  <a class="name" id="home" href="/"><img src="/img/icon.png" alt="" width="40" height="40">Hop</a>
+  <a class="pill" id="get" href="/#install">Get the app</a>
+</header>
+<main>
+  <section id="code" hidden>
+    <h1 id="ctitle">Scan to send files here</h1>
+    <p id="csub">Point the other phone’s camera at this code. It works on any phone, with nothing to install. For a computer, send it the link.</p>
+    <div id="qr" role="img" aria-label="QR code that opens Hop on the other device"></div>
+    <div class="row"><button class="pill" id="share">Copy link</button><button class="pill" id="back" hidden>Back</button></div>
+    <p class="fine" id="cnote">Keep this page open. Anyone who has the code can send to you until you close it.</p>
+  </section>
+  <section id="with" hidden>
+    <div id="who" role="group" aria-label="Send to" hidden></div>
+    <div id="orb"><svg viewBox="0 0 200 200" aria-hidden="true"><circle class="track" cx="100" cy="100" r="93"/><circle class="part" cx="100" cy="100" r="93" pathLength="100"/></svg><div class="ball"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="shape"/></svg></div></div>
+    <h1 id="title" aria-live="polite"></h1>
+    <p id="sub"></p>
+    <div class="row" id="picks">
+      <button class="big" id="files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6.500v18h11V6.500zM14 3v3.500h3.500M12 17v-6M9.500 13.300 12 10.800l2.500 2.500"/></svg>Choose files</button>
+      <button class="big second" id="photos"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.500" y="4.500" width="17" height="15" rx="3"/><path d="m4 16 4.500-4.500 4.500 4.500 2.500-2.500 4.500 4"/><circle cx="15.500" cy="9" r="1.200"/></svg>Photos and videos</button>
+    </div>
+    <div class="row"><button class="pill" id="more" hidden>Show the code</button><button class="pill" id="retry" hidden>Try again</button></div>
+  </section>
+  <section id="moves" hidden>
+    <div class="head"><h2>Files</h2><button id="all" hidden>Save all</button></div>
+    <ul id="list"></ul>
+  </section>
+  <aside id="app" hidden><div><h2 id="atitle"></h2><p id="atext"></p></div><a class="big" id="alink" href="/#install">Get Hop</a></aside>
+</main>
+<input type="file" id="pick" multiple hidden><input type="file" id="pickp" accept="image/*,video/*" multiple hidden>
+<div id="toast" role="status" hidden></div>
+<script src="/app/qrcode.js"></script><script src="/app/peer.js"></script><script src="/app/send.js"></script>
+</body>
+</html>
