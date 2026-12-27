@@ -255,10 +255,10 @@ const es=new EventSource('/api/events?cid='+cid+(own?'&own':''));
 es.addEventListener('state',e=>{lost=0;$('#lost').hidden=true;S=JSON.parse(e.data);if(ver&&S.v!==ver){quitting=true;location.reload();return}ver=S.v;draw()});
 es.addEventListener('bye',()=>{quitting=true;es.close();window.close();setTimeout(()=>{document.body.className='plain';document.body.innerHTML='<main><h1>Hop is open in another window</h1><p class="soft">You can close this one.</p></main>'},400)});
 es.addEventListener('pull',async e=>{
-  const p=JSON.parse(e.data),f=held.get(p.file);if(!f)return;
-  try{await fetch('/api/relay/'+p.rid,{method:'POST',headers:{'X-Hop':'1'},body:f.slice(p.start,p.end)})}
-  catch{ /* the phone paused, or the file changed on disk */
-    try{await f.slice(0,1).arrayBuffer()}catch{const i=S.items.find(i=>i.state==='moving'&&i.dir==='phone');toast(`${f.name} was moved or changed. Send it again.`)}
+  const p=JSON.parse(e.data),fs=(p.files||[p.file]).map(x=>held.get(x));if(!fs.every(Boolean))return;
+  try{await fetch('/api/relay/'+p.rid,{method:'POST',headers:{'X-Hop':'1'},body:p.files?new Blob(fs):fs[0].slice(p.start,p.end)})}
+  catch{ /* the phone paused, or a file changed on disk */
+    for(const f of fs)try{await f.slice(0,1).arrayBuffer()}catch{const i=S.items.find(i=>i.state==='moving'&&i.dir==='phone');toast(`${f.name} was moved or changed. Send it again.`);break}
   }
 });
 es.onerror=()=>{if(!quitting&&++lost>1)$('#lost').hidden=false};

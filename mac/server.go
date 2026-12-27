@@ -261,6 +261,7 @@ func (h *Hub) routes() http.Handler {
 		w.WriteHeader(204)
 	}))
 	m.HandleFunc("GET /get/{batch}/{file}", phone(h.get))
+	m.HandleFunc("GET /get/{batch}/pack", phone(h.getPack))
 	m.HandleFunc("POST /api/cancel/{batch}", either(h.cancel))
 
 	m.HandleFunc("POST /api/text", either(h.sendText))
@@ -409,7 +410,7 @@ func (h *Hub) batchFiles(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "gone", http.StatusGone)
 		return
 	}
-	writeJSON(w, map[string]any{"zip": b.Zip, "files": b.Files})
+	writeJSON(w, map[string]any{"zip": b.Zip, "files": b.Files, "pack": packLimit})
 }
 
 func (h *Hub) notify(t string) {

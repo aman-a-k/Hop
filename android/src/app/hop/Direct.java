@@ -114,9 +114,13 @@ final class Direct {
      * that are shared with radar, as phones may not start a network there.
      */
     private int beside() {
-        String s = Net.radio(ctx);
-        int mhz = s.isEmpty() ? 0 : Integer.parseInt(s.substring(0, s.indexOf(',')));
-        return mhz >= 5180 && mhz <= 5240 || mhz >= 5745 && mhz <= 5825 ? mhz : WifiP2pConfig.GROUP_OWNER_BAND_5GHZ;
+        int mhz = Net.mhz(ctx);
+        return free(mhz) ? mhz : WifiP2pConfig.GROUP_OWNER_BAND_5GHZ;
+    }
+
+    /** A 5 GHz channel on which a phone may start a network. */
+    static boolean free(int mhz) {
+        return mhz >= 5180 && mhz <= 5240 || mhz >= 5745 && mhz <= 5825;
     }
 
     /** Where is a band, or a channel in MHz. */

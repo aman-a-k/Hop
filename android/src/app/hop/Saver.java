@@ -1,12 +1,17 @@
 package app.hop;
 
+import android.content.ContentProviderOperation;
+import android.content.ContentProviderResult;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.OperationApplicationException;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import android.os.RemoteException;
 import android.provider.MediaStore;
+import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -16,6 +21,7 @@ import java.nio.channels.FileChannel;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /** Puts files that arrive into Downloads. Nobody sees one before it is complete. */
@@ -74,22 +80,82 @@ final class Saver {
 
     Out create(String name, String dir, long size) throws IOException {
         ContentResolver cr = ctx.getContentResolver();
-        ContentValues v = new ContentValues();
-        v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-        v.put(MediaStore.MediaColumns.MIME_TYPE, Item.mime(name));
-        v.put(MediaStore.MediaColumns.RELATIVE_PATH, dir);
-        v.put(MediaStore.MediaColumns.IS_PENDING, 1);
-        Uri u = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+        Uri u = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values(name, dir));
         if (u == null) throw new IOException("the phone refused a new file");
         note(u, true);
         return new Out(u);
     }
 
+    /** Many small files at once. Android's own list of files takes longer for each change than a small file needs to arrive. */
+    List<Out> create(List<String> names, List<String> dirs) throws IOException {
+        List<Out> out = new ArrayList<>();
+        ArrayList<ContentProviderOperation> all = new ArrayList<>();
+        for (int i = 0; i < names.size(); i++) all.add(ContentProviderOperation.newInsert(MediaStore.Downloads.EXTERNAL_CONTENT_URI).withValues(values(names.get(i), dirs.get(i))).build());
+        List<Uri> uris = new ArrayList<>();
+        if (all.size() > 1) {
+            try {
+                for (ContentProviderResult r : ctx.getContentResolver().applyBatch(MediaStore.AUTHORITY, all)) if (r.uri != null) uris.add(r.uri);
+            } catch (OperationApplicationException | RemoteException | RuntimeException e) {
+                Log.w("Hop", "one at a time", e);
+            }
+        }
+        boolean ok = uris.size() == names.size();
+        note(uris, true);
+        try {
+            if (ok) for (Uri u : uris) out.add(new Out(u));
+            else for (int i = 0; i < names.size(); i++) out.add(create(names.get(i), dirs.get(i), 0));
+            return out;
+        } catch (IOException | RuntimeException e) {
+            for (Out o : out) o.close();
+            for (Out o : out) if (!ok) uris.add(o.uri);
+            throw e;
+        } finally {
+            if (!ok || out.size() < names.size()) {
+                for (Uri u : uris) ctx.getContentResolver().delete(u, null, null);
+                note(uris, false);
+            }
+        }
+    }
+
+    /** Shows many at once. */
+    void finish(List<Out> all) {
+        List<Uri> uris = new ArrayList<>();
+        ArrayList<ContentProviderOperation> ops = new ArrayList<>();
+        for (Out o : all) {
+            o.close();
+            uris.add(o.uri);
+            ops.add(ContentProviderOperation.newUpdate(o.uri).withValue(MediaStore.MediaColumns.IS_PENDING, 0).build());
+        }
+        if (ops.isEmpty()) return;
+        try {
+            ctx.getContentResolver().applyBatch(MediaStore.AUTHORITY, ops);
+        } catch (OperationApplicationException | RemoteException | RuntimeException e) {
+            Log.w("Hop", "one at a time", e);
+            for (Out o : all) o.finish();
+        }
+        note(uris, false);
+    }
+
+    private static ContentValues values(String name, String dir) {
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        v.put(MediaStore.MediaColumns.MIME_TYPE, Item.mime(name));
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, dir);
+        v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        return v;
+    }
+
     /** Remembers half-saved files, so they can be removed if Android ends Hop in the middle of one. */
-    private synchronized void note(Uri u, boolean add) {
+    private void note(Uri u, boolean add) {
+        note(Collections.singletonList(u), add);
+    }
+
+    private synchronized void note(List<Uri> all, boolean add) {
         Set<String> s = new HashSet<>(prefs.getStringSet("half", Collections.emptySet()));
-        if (add) s.add(u.toString());
-        else s.remove(u.toString());
+        for (Uri u : all) {
+            if (add) s.add(u.toString());
+            else s.remove(u.toString());
+        }
         prefs.edit().putStringSet("half", s).apply();
     }
 

@@ -723,10 +723,11 @@ func (h *Hub) offer(w http.ResponseWriter, r *http.Request) {
 }
 
 type pull struct {
-	ID    string `json:"rid"`
-	File  string `json:"file"`
-	Start int64  `json:"start"`
-	End   int64  `json:"end"`
+	ID    string   `json:"rid"`
+	File  string   `json:"file"`
+	Files []string `json:"files,omitempty"` // several whole files, one after the other
+	Start int64    `json:"start"`
+	End   int64    `json:"end"`
 	body  chan io.Reader
 	done  chan struct{}
 }
@@ -742,7 +743,44 @@ func (c counter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// stream asks the Mac window for bytes [start,end) of f and copies them to dst.
+// ask gets the bytes that p names from the Mac window. done has to be called when they are no longer needed.
+func (h *Hub) ask(ctx context.Context, b *Batch, p *pull) (src io.Reader, done func(), err error) {
+	p.ID, p.body, p.done = randHex(8), make(chan io.Reader), make(chan struct{})
+	h.mu.Lock()
+	win := h.windows[b.Owner]
+	if win == nil {
+		h.mu.Unlock()
+		return nil, nil, errors.New("the Hop window on the Mac was closed")
+	}
+	h.pulls[p.ID] = p
+	h.mu.Unlock()
+	done = func() {
+		h.mu.Lock()
+		delete(h.pulls, p.ID)
+		h.mu.Unlock()
+		close(p.done)
+	}
+	t := time.NewTimer(20 * time.Second)
+	defer t.Stop()
+	select {
+	case win.pulls <- p:
+		select {
+		case src = <-p.body:
+			return src, done, nil
+		case <-t.C:
+		case <-ctx.Done():
+		}
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	done()
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	return nil, nil, errors.New("the Hop window on the Mac is not answering")
+}
+
+// stream copies bytes [start,end) of f to dst.
 func (h *Hub) stream(ctx context.Context, b *Batch, f *File, start, end int64, dst io.Writer) error {
 	if start >= end {
 		return nil
@@ -758,38 +796,11 @@ func (h *Hub) stream(ctx context.Context, b *Batch, f *File, start, end int64, d
 		}
 		return h.pump(ctx, b, f, start, end, fd, dst)
 	}
-	p := &pull{ID: randHex(8), File: f.ID, Start: start, End: end, body: make(chan io.Reader), done: make(chan struct{})}
-	h.mu.Lock()
-	win := h.windows[b.Owner]
-	if win == nil {
-		h.mu.Unlock()
-		return errors.New("the Hop window on the Mac was closed")
+	src, done, err := h.ask(ctx, b, &pull{File: f.ID, Start: start, End: end})
+	if err != nil {
+		return err
 	}
-	h.pulls[p.ID] = p
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.pulls, p.ID)
-		h.mu.Unlock()
-		close(p.done)
-	}()
-	t := time.NewTimer(20 * time.Second)
-	defer t.Stop()
-	select {
-	case win.pulls <- p:
-	case <-t.C:
-		return errors.New("the Hop window on the Mac is not answering")
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	var src io.Reader
-	select {
-	case src = <-p.body:
-	case <-t.C:
-		return errors.New("the Hop window on the Mac is not answering")
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	defer done()
 	return h.pump(ctx, b, f, start, end, src, dst)
 }
 
@@ -818,7 +829,7 @@ func (h *Hub) pump(ctx context.Context, b *Batch, f *File, start, end int64, src
 			}
 		}()
 	}
-	n, err := io.CopyBuffer(cw, io.LimitReader(src, end-start), make([]byte, 1<<20))
+	n, err := io.CopyBuffer(cw, io.LimitReader(src, end-start), make([]byte, min(1<<20, end-start)))
 	if err == nil && n < end-start {
 		err = io.ErrUnexpectedEOF
 	}
@@ -972,6 +983,88 @@ func (h *Hub) get(w http.ResponseWriter, r *http.Request) {
 		b.State = "done"
 	}
 	h.mu.Unlock()
+}
+
+// getPack answers with many small files at once, as upPack takes them: each as its place in the list, its size, then
+// its bytes. One request per file would spend most of its time waiting.
+func (h *Hub) getPack(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	b, _ := h.find(r.PathValue("batch"), "")
+	if b == nil || b.Dir != "phone" || !(b.live() || b.State == "done") || b.Text != "" || b.past || (!b.Local && h.windows[b.Owner] == nil) {
+		h.mu.Unlock()
+		http.Error(w, "This file is no longer offered. Send it again from the Mac.", http.StatusGone)
+		return
+	}
+	b.used(r)
+	h.mu.Unlock()
+	var files []*File
+	var at []uint32
+	var ids []string
+	var size int64
+	for _, s := range strings.Split(r.URL.Query().Get("files"), ",") {
+		i, err := strconv.Atoi(s)
+		if err != nil || i < 0 || i >= len(b.Files) || b.Files[i].Size > packLimit || len(files) >= 500 {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		f := b.Files[i]
+		files, at, size = append(files, f), append(at, uint32(i)), size+8+f.Size
+		if f.Size > 0 {
+			ids = append(ids, f.ID)
+		}
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(b.ctx, cancel)()
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	dst := deadlineWriter{w, http.NewResponseController(w)}
+
+	err := func() error {
+		var src io.Reader
+		if !b.Local && len(ids) > 0 { // the window hands over all of them in one go
+			body, done, err := h.ask(ctx, b, &pull{Files: ids})
+			if err != nil {
+				return err
+			}
+			defer done()
+			src = body
+		}
+		for i, f := range files {
+			if _, err := dst.Write(binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, at[i]), uint32(f.Size))); err != nil {
+				return err
+			}
+			var err error
+			if f.Size == 0 {
+				continue
+			} else if b.Local {
+				err = h.stream(ctx, b, f, 0, f.Size, dst)
+			} else {
+				err = h.pump(ctx, b, f, 0, f.Size, src, dst)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}()
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.dirty = true
+	for _, f := range files {
+		f.Done = f.Done || f.moved == f.Size && (f.Size > 0 || err == nil)
+	}
+	if err != nil {
+		if b.live() {
+			b.State = "paused"
+		}
+		panic(http.ErrAbortHandler) // so that the phone does not take a part for the whole
+	}
+	if b.live() && b.filesDone() == len(b.Files) {
+		b.State = "done"
+	}
 }
 
 func (h *Hub) writeZip(ctx context.Context, b *Batch, dst io.Writer) error {
