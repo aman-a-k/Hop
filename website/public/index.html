@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Hop: send files between Mac and Android</title>
-<meta name="description" content="Hop sends files, photos and text between a Mac and an Android phone over your own Wi-Fi. No cable, no account, no internet.">
+<title>Hop: send files between any two devices</title>
+<meta name="description" content="Scan a code and send files between iPhone, Android, Mac and Windows, right in the browser. No cable, no account, nothing to install.">
 <meta property="og:title" content="Hop">
-<meta property="og:description" content="Send files, photos and text between a Mac and an Android phone. No cable, no account, no internet.">
+<meta property="og:description" content="Scan a code and send files between iPhone, Android, Mac and Windows, right in the browser.">
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#1a83ff">
 <link rel="icon" href="/img/icon.png">
@@ -37,11 +37,12 @@ img{max-width:100%;display:block}
 .top nav{display:flex;gap:26px;font-weight:500;font-size:16px}
 .top nav a{text-decoration:none;padding:10px 0}.top nav a:hover{text-decoration:underline}
 .lead{position:relative;text-align:center;max-width:820px;margin:clamp(34px,5vw,64px) auto 0}
+.lead>p.go{margin:26px auto 0}.go a{display:inline-block;background:#fff;color:#0648b8;text-decoration:none;font-weight:700;font-size:21px;border-radius:22px;padding:16px 38px;transition:translate .15s}.go a:hover{translate:0 -2px}
+.lead>p.or{font-size:17px;margin:34px auto 16px}
 .lead>p{font-size:clamp(18px,1.7vw,21px);line-height:1.45;margin:18px auto 28px;max-width:34em}
 .get{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
-.get a{display:flex;align-items:center;gap:12px;text-align:left;text-decoration:none;background:#fff;color:#0648b8;border-radius:18px;padding:12px 24px 12px 18px;line-height:1.25;transition:translate .15s}
+.get a{display:flex;align-items:center;gap:12px;text-align:left;text-decoration:none;background:#063f9f;color:#fff;border-radius:18px;padding:12px 24px 12px 18px;line-height:1.25;transition:translate .15s}
 .get a:hover{translate:0 -2px}
-.get a.second{background:#063f9f;color:#fff}
 .get b{display:block;font-size:18px}.get small{font-size:14px;opacity:.86}
 .get svg{width:28px;height:28px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 
@@ -65,6 +66,7 @@ img{max-width:100%;display:block}
 .field{background:var(--field)}
 .set{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:56px clamp(32px,6vw,88px);margin-top:44px}
 .set ol{padding:0;list-style:none;counter-reset:n;margin-top:18px}
+.set.steps{margin-top:26px;gap:12px clamp(32px,6vw,88px)}.steps .why{margin-top:18px}
 .set li{counter-increment:n;position:relative;padding:0 0 18px 44px}
 .set li::before{content:counter(n);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;background:#0a66ea;color:#fff;font-weight:600;font-size:15px;display:grid;place-items:center}
 .why{color:var(--soft);font-size:16px;margin-bottom:18px}
@@ -84,7 +86,7 @@ footer code{overflow-wrap:anywhere;font-size:13px}
 @keyframes hop{0%{offset-distance:0%;opacity:0}8%{opacity:1}88%{opacity:1}100%{offset-distance:100%;opacity:0}}
 @media(prefers-reduced-motion:reduce){.ball{animation:none;offset-distance:72%}html{scroll-behavior:auto}.get a{transition:none}}
 @media(max-width:760px){
-  .top nav{gap:18px}.top nav a:first-child{display:none}
+  .top nav{gap:18px}.top nav a:last-child{display:none}
   .ways,.set,.know,.link{grid-template-columns:minmax(0,1fr)}.ways{gap:32px}
   .scene{grid-template-columns:minmax(0,1fr) 30%;gap:4%;margin-top:84px}
   .mac{border-radius:10px 10px 0 0}.mac img{aspect-ratio:1/1.05;object-position:78% top}
@@ -97,13 +99,15 @@ footer code{overflow-wrap:anywhere;font-size:13px}
 <header class="sky band">
   <svg class="rings" viewBox="0 0 2400 1200" aria-hidden="true"><circle cx="1200" cy="1200" r="260" opacity=".34"/><circle cx="1200" cy="1200" r="440" opacity=".28"/><circle cx="1200" cy="1200" r="620" opacity=".22"/><circle cx="1200" cy="1200" r="800" opacity=".16"/><circle cx="1200" cy="1200" r="980" opacity=".11"/><circle cx="1200" cy="1200" r="1160" opacity=".07"/></svg>
   <div class="in">
-    <div class="top"><a class="name" href="#"><img src="/img/icon.png" alt="" width="42" height="42">Hop</a><nav aria-label="Page"><a href="#ways">Ways to connect</a><a href="#install">Install</a><a href="#know">Good to know</a></nav></div>
+    <div class="top"><a class="name" href="#"><img src="/img/icon.png" alt="" width="42" height="42">Hop</a><nav aria-label="Page"><a href="#online">Online</a><a href="#ways">The app</a><a href="#install">Install</a><a href="#know">Good to know</a></nav></div>
     <div class="lead">
-      <h1>Send files between your Mac and Android phone</h1>
-      <p>Hop finds your phone, asks once, then moves files, photos and text both ways. It needs no cable, no account and no internet.</p>
+      <h1>Send files between any two devices</h1>
+      <p>Show a code, scan it on the other one, and send. It works in the browser on iPhone, Android, Mac and Windows, with nothing to install and no account.</p>
+      <p class="go"><a href="/send">Send files now</a></p>
+      <p class="or">Or get the app for your own Mac and Android phone. It connects by itself and needs no internet.</p>
       <div class="get" id="get">
         <a href="/download/Hop-2.4-Mac.zip" download data-os="mac"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.500" y="5" width="15" height="10.500" rx="1.600"/><path d="M2.500 18.500h19"/></svg><span><b>Download for Mac</b><small>macOS 13 or later, 8.7 MB</small></span></a>
-        <a class="second" href="/download/Hop-2.4.apk" download data-os="android"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.800" width="10" height="18.400" rx="2.400"/><path d="M11 18.300h2"/></svg><span><b>Download for Android</b><small>Android 10 or later, 125 KB</small></span></a>
+        <a href="/download/Hop-2.4.apk" download data-os="android"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.800" width="10" height="18.400" rx="2.400"/><path d="M11 18.300h2"/></svg><span><b>Download for Android</b><small>Android 10 or later, 125 KB</small></span></a>
       </div>
     </div>
     <div class="scene">
@@ -118,9 +122,22 @@ footer code{overflow-wrap:anywhere;font-size:13px}
 </header>
 
 <main>
+<section class="band field" id="online"><div class="in">
+  <h2>Online, between any two devices</h2>
+  <p class="sub">Good for a friend, a classmate or a computer that is not yours. Files can go both ways.</p>
+  <div class="set steps">
+    <ol>
+      <li>Open <a href="/send">Send files</a> on one device. It shows a code.</li>
+      <li>Scan the code with the other phone’s camera. For a computer, send it the link.</li>
+      <li>Choose files on either device, and save what arrives.</li>
+    </ol>
+    <p class="why">The files go straight from one device to the other, encrypted. The website only helps the two find each other, so both need internet for that. On the same Wi-Fi it is fastest. Some mobile and office networks block direct links. Then put both on the same Wi-Fi, or on one phone’s hotspot.</p>
+  </div>
+</div></section>
+
 <section class="band" id="ways"><div class="in">
-  <h2>Three ways to connect</h2>
-  <p class="sub">Pick one on either device. Your files go straight from one to the other and never through a server.</p>
+  <h2>The app: three ways to connect</h2>
+  <p class="sub">For your own Mac and Android phone. Pick one on either device. Your files go straight from one to the other and never through a server.</p>
   <div class="ways">
     <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 9.500a12.500 12.500 0 0 1 17 0M6.600 13a8 8 0 0 1 10.800 0M9.700 16.400a3.600 3.600 0 0 1 4.600 0"/><circle cx="12" cy="19" r=".6"/></svg><h3>Wi-Fi</h3><p>Both devices on the same network. Start here. It is fast on 5 GHz and much slower on 2.4 GHz.</p></div>
     <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.500 5.500 13.500H11L10 21.500l8.500-11.500h-6z"/></svg><h3>Direct <em>Experimental</em></h3><p>No network needed. The phone makes its own and the Mac joins it, so the Mac leaves its usual Wi-Fi until you are done.</p></div>
@@ -129,7 +146,7 @@ footer code{overflow-wrap:anywhere;font-size:13px}
 </div></section>
 
 <section class="band field" id="install"><div class="in">
-  <h2>Install it on both devices</h2>
+  <h2>Install the app on both devices</h2>
   <p class="sub">Hop is not in the App Store or on Google Play, so each system asks you to confirm it once.</p>
   <div class="set">
     <div><h3>On your Mac</h3>
@@ -160,11 +177,11 @@ footer code{overflow-wrap:anywhere;font-size:13px}
   <h2>Good to know</h2>
   <dl>
     <dt>Where do my files go?</dt><dd>On the Mac, into Downloads, or another folder you choose in Settings. On the phone, into a Hop folder inside Downloads.</dd>
-    <dt>Is it private?</dt><dd>The link between the Hop app and your Mac is encrypted, and a new phone can only connect after you allow it.</dd>
+    <dt>Is it private?</dt><dd>The link between the Hop app and your Mac is encrypted, and a new phone can only connect after you allow it. Online, the link is encrypted too, and only someone with your code can join, for as long as you keep the page open.</dd>
     <dt>What if a transfer is interrupted?</dt><dd>It continues by itself when the two devices see each other again.</dd>
     <dt>My phone does not show up. What now?</dt><dd>Check that both are on the same Wi-Fi. Some college and office networks hide devices from each other. There, choose “Type the Mac’s address” in the phone app, or use your phone’s hotspot.</dd>
     <dt>What does Experimental mean?</dt><dd>Direct and Bluetooth are new and have not been proven on many devices yet. If one fails, use Wi-Fi.</dd>
-    <dt>Does it work with iPhone or Windows?</dt><dd>No. Hop is for a Mac and an Android phone.</dd>
+    <dt>Does it work with iPhone or Windows?</dt><dd>Yes, <a href="/send">online</a>, in the browser. The app itself is for Mac and Android.</dd>
   </dl>
 </div></section>
 </main>
@@ -175,8 +192,8 @@ footer code{overflow-wrap:anywhere;font-size:13px}
 {
   // Put the button for this device first.
   if (/Android/i.test(navigator.userAgent)) {
-    const get = document.getElementById('get'), phone = get.querySelector('[data-os=android]'), mac = get.querySelector('[data-os=mac]');
-    get.prepend(phone); phone.classList.remove('second'); mac.classList.add('second');
+    const get = document.getElementById('get'), phone = get.querySelector('[data-os=android]');
+    get.prepend(phone);
   }
   // The white ball that hops from the Mac to the phone, as in the app's icon.
   const scene = document.querySelector('.scene'), arc = scene.querySelector('.arc');

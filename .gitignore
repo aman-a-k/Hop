@@ -18,3 +18,4 @@ tests/deps/
 tests/shots/
 tests/s/
 .DS_Store
+node_modules/

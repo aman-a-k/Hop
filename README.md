@@ -31,6 +31,10 @@ Pick the way on either device:
 - For the very first connection without any Wi-Fi: choose Bluetooth on both.
 - Not in the list (some college and office Wi-Fi hides devices from each other): choose "Type the Mac's address" in the app. If that gets no answer either, use the hotspot.
 
+## Online, between any two devices
+
+https://hop-mac-android.vercel.app/send works in the browser on iPhone, Android, Mac and Windows. One device shows a QR code, the other scans it, and both can send. The files go straight from one to the other over an encrypted link. The website (`website`, on Vercel) only passes on two short notes with which the two find each other, locked with a key that is in the QR code. Both need internet for that. Networks that block direct links between devices are the one thing that stops it: then use the same Wi-Fi or a hotspot.
+
 ## Use
 
 - Phone to Mac: Photos, Files or Text in the app, or Share, then Hop, in any other app. Files land in `Downloads`. Choose another folder in Settings.
