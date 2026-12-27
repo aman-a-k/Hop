@@ -53,6 +53,8 @@ https://hop-mac-android.vercel.app/send works in the browser on iPhone, Android,
 
 - Everything between the apps is encrypted. The page in the phone's browser is not, so use the app on Wi-Fi you share with others.
 - Interrupted transfers continue by themselves, also when Hop on the Mac is restarted.
+- Two phones on the same 5 GHz Wi-Fi leave the router out for a big transfer, because through it everything goes over the air twice. If that turns out slower, Hop goes back to the Wi-Fi.
+- Many small files travel together, in either direction, so a folder of photos is about as quick as one big file.
 - Sending a folder again only sends what has not arrived yet.
 - Slow? The label under the device name says when one side is on 2.4 GHz. Choose the 5 GHz network on both, or Direct. Settings, Connection, Check shows what each side sees.
 - Closing the Mac window keeps transfers going; the Dock icon brings it back. Quit Hop stops them.
